@@ -1,0 +1,101 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "打开 FH6 涂装导入器",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "program": "${workspaceFolder}/livery_app.py",
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "调试滚轮涂装定位器（真实存档）",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "program": "${workspaceFolder}/wheel_navigator.py",
+      "args": ["--save-root", "${input:wheelNavigatorLiveRoot}"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "调试涂装完整流程（全量备份到导入）",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "program": "${workspaceFolder}/review_liveries.py",
+      "args": ["--source", "${env:USERPROFILE}/Downloads/未导入涂装"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "打开已有涂装批次（审核与导入）",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "program": "${workspaceFolder}/review_liveries.py",
+      "args": ["${input:liveryManifest}"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "查看已导入批次的游戏内位置",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "program": "${workspaceFolder}/review_liveries.py",
+      "args": ["${input:liveryManifest}"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "在存档副本上调试完整流程",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "program": "${workspaceFolder}/review_liveries.py",
+      "args": ["--source", "${env:USERPROFILE}/Downloads/未导入涂装", "--save-root", "${input:saveCopyRoot}", "--save-copy"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "调试涂装解包与查重",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "program": "${workspaceFolder}/dedupe_liveries.py",
+      "args": ["--source", "${env:USERPROFILE}/Downloads/未导入涂装"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    },
+    {
+      "name": "仅调试涂装解包",
+      "type": "debugpy",
+      "request": "launch",
+      "python": "${workspaceFolder}/.venv/Scripts/python.exe",
+      "program": "${workspaceFolder}/unpack_liveries.py",
+      "args": ["${env:USERPROFILE}/Downloads/未导入涂装"],
+      "cwd": "${workspaceFolder}",
+      "console": "integratedTerminal"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "liveryManifest",
+      "type": "promptString",
+      "description": "输入已有批次的 manifest.json 路径"
+    },
+    {
+      "id": "saveCopyRoot",
+      "type": "promptString",
+      "description": "输入存档副本的 ContainersRoot 路径"
+    },
+    {
+      "id": "wheelNavigatorLiveRoot",
+      "type": "promptString",
+      "description": "输入真实游戏存档账号的 current/ContainersRoot 路径"
+    }
+  ]
+}

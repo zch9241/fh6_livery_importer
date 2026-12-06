@@ -1,0 +1,187 @@
+"""Read FH6 vinyl placements from C_livery and compare matching placements."""
+from __future__ import annotations
+
+import math
+import struct
+import zlib
+from collections import Counter
+from dataclasses import dataclass
+
+
+MAX_LIVERY_BYTES = 16 * 1024 * 1024
+FH6_ARTWORK_OFFSET = 0x33
+FH6_SURFACE_COUNT = 11
+AUTHOR_IDENTITY = slice(0x22, 0x2A)
+PLACEMENT = struct.Struct("<H6f4sB")
+FINGERPRINT = struct.Struct("<BH6f4s?")
+GroupTransform = tuple[float, float, float, float]
+
+# The FH6 surface and bitmap layout follows forza-horizon-livery-inspector.
+# See THIRD_PARTY_NOTICES.md for the MIT notice.
+
+
+@dataclass(frozen=True)
+class Vinyls:
+    counts: Counter[bytes]
+    total: int
+
+
+@dataclass(frozen=True)
+class LiveryPayload:
+    data: bytes
+
+    @property
+    def author_identity(self) -> str:
+        return self.data[AUTHOR_IDENTITY].hex().upper()
+
+    def read_vinyls(self) -> Vinyls:
+        offset = FH6_ARTWORK_OFFSET
+        data = self.data
+        if data[offset:offset + 4] != b"gyvl":
+            raise ValueError("C_livery 缺少受支持的 FH6 纹饰结构")
+        end = offset + struct.unpack_from("<I", data, offset - 4)[0]
+        if end < offset + 4 or data[end:end + 4] != b"yrvl":
+            raise ValueError("C_livery 纹饰区长度无效")
+        return ArtworkReader(data[offset + 4:end]).read()
+
+
+def read_livery_payload(data: bytes, carid: int) -> LiveryPayload:
+    if not 8 <= len(data) <= MAX_LIVERY_BYTES:
+        raise ValueError("C_livery 文件大小无效")
+    compressed, expanded = struct.unpack_from("<II", data)
+    if compressed != len(data) - 8 or not 0 < expanded <= MAX_LIVERY_BYTES:
+        raise ValueError("C_livery 压缩长度无效")
+    inflater = zlib.decompressobj()
+    try:
+        payload = inflater.decompress(data[8:], expanded + 1)
+    except zlib.error as error:
+        raise ValueError("C_livery 的 zlib 数据损坏") from error
+    if len(payload) != expanded or not inflater.eof or inflater.unused_data:
+        raise ValueError("C_livery 解压长度无效")
+
+    if (len(payload) < FH6_ARTWORK_OFFSET
+            or payload[:8] != b"vlrc\x02\x00\x00\x00"
+            or payload[0x1A:0x1E] != b"yrvl"):
+        raise ValueError("C_livery 缺少受支持的 FH6 信息区")
+    if struct.unpack_from("<I", payload, 0x10)[0] != carid:
+        raise ValueError("C_livery 车型 ID 与目录不一致")
+    return LiveryPayload(payload)
+
+
+def with_livery_author(original: bytes, carid: int, identity: str) -> bytes:
+    payload = read_livery_payload(original, carid)
+    if payload.author_identity == identity:
+        return original
+    updated = bytearray(payload.data)
+    updated[AUTHOR_IDENTITY] = bytes.fromhex(identity)
+    compressed = zlib.compress(updated)
+    return struct.pack("<II", len(compressed), len(updated)) + compressed
+
+
+def verify_livery_author(original: bytes, updated: bytes, carid: int, identity: str) -> str:
+    before, after = (read_livery_payload(data, carid) for data in (original, updated))
+    if (after.author_identity != identity
+            or before.data[:AUTHOR_IDENTITY.start] != after.data[:AUTHOR_IDENTITY.start]
+            or before.data[AUTHOR_IDENTITY.stop:] != after.data[AUTHOR_IDENTITY.stop:]):
+        raise ValueError("C_livery 的作者身份或其他内容校验失败。")
+    return before.author_identity
+
+
+class ArtworkReader:
+    def __init__(self, data: bytes):
+        self.data = data
+        self.layers: list[bytes] = []
+        self.steps = len(data)
+
+    def read(self) -> Vinyls:
+        offset = 0
+        for surface in range(FH6_SURFACE_COUNT):
+            offset = self.group(offset, surface, (0.0, 0.0, 1.0, 1.0), 0)
+        if offset != len(self.data):
+            raise ValueError("纹饰区包含未识别的尾部数据")
+        return Vinyls(Counter(self.layers), len(self.layers))
+
+    def group(self, start: int, surface: int, parent: GroupTransform, depth: int) -> int:
+        self.steps -= 1
+        if depth > 64 or self.steps < 0 or start + 23 > len(self.data):
+            raise ValueError(f"纹饰分组长度无效，偏移 0x{start:X}")
+        data = self.data
+        x, y, sx, rotation = struct.unpack_from("<4f", data, start)
+        flags = data[start + 16]
+        if flags & ~0x71:
+            raise ValueError(f"纹饰分组标记不受支持，偏移 0x{start:X}")
+        cursor = start + 17
+        sy = sx
+        if flags & 0x10:
+            sy, = struct.unpack_from("<f", data, cursor)
+            cursor += 4
+        if flags & 0x01:
+            cursor += 8  # Group creator identity.
+        if cursor + 6 > len(data):
+            raise ValueError(f"纹饰分组头被截断，偏移 0x{start:X}")
+        count, bitmap_size, _ = struct.unpack_from("<HHH", data, cursor)
+        first_child = cursor + 6 + bitmap_size
+        if count > 3000 or bitmap_size != (count + 7) // 8 or first_child > len(data):
+            raise ValueError(f"纹饰子项位图无效，偏移 0x{start:X}")
+        bitmap = data[cursor + 6:first_child]
+        if (not all(map(math.isfinite, (x, y, rotation)))
+                or not all(0.0001 <= abs(scale) <= 5000 for scale in (sx, sy))):
+            raise ValueError(f"纹饰分组变换无效，偏移 0x{start:X}")
+
+        px, py, psx, psy = parent
+        # FH6 stores group rotation in descendant placements. The surface root is a panel frame.
+        transform = (px + x * psx, py + y * psy, sx * psx, sy * psy) if depth else parent
+        checkpoint = len(self.layers)
+        leads = (0, 1) if depth and count and data[first_child:first_child + 1] in (b"\0", b"\1") else (0,)
+        for lead in leads:
+            cursor = first_child + lead
+            try:
+                for child in range(count):
+                    if bitmap[child // 8] & (1 << (child % 8)):
+                        cursor = self.group(cursor, surface, transform, depth + 1)
+                    else:
+                        cursor = self.shape(cursor, surface, transform)
+                return cursor
+            except ValueError:
+                del self.layers[checkpoint:]
+                if lead == leads[-1]:
+                    raise
+        raise AssertionError("No vinyl group frame attempted")
+
+    def shape(self, offset: int, surface: int, parent: GroupTransform) -> int:
+        self.steps -= 1
+        end = offset + 1 + PLACEMENT.size
+        if self.steps < 0 or end > len(self.data) or self.data[offset] != 2:
+            raise ValueError(f"纹饰图层标记或长度无效，偏移 0x{offset:X}")
+        shape, angle, x, y, sx, sy, skew, bgra, mask = PLACEMENT.unpack_from(self.data, offset + 1)
+        if not all(map(math.isfinite, (angle, x, y, sx, sy, skew))):
+            raise ValueError(f"纹饰图层变换无效，偏移 0x{offset:X}")
+        theta = math.radians(-angle % 360)
+        cosine, sine = math.cos(theta), math.sin(theta)
+        px, py, psx, psy = parent
+        placement = (
+            px + psx * x, py + psy * y,
+            psx * sx * cosine, -psx * sy * (cosine * skew + sine),
+            psy * sx * sine, psy * sy * (cosine - sine * skew),
+        )
+        if not all(-1e9 <= value <= 1e9 for value in placement):
+            raise ValueError(f"纹饰图层坐标超出范围，偏移 0x{offset:X}")
+        rounded = (round(value, 4) or 0.0 for value in placement)
+        self.layers.append(FINGERPRINT.pack(surface, shape, *rounded, bgra, bool(mask)))
+        return end
+
+
+def read_vinyls(data: bytes, carid: int) -> Vinyls:
+    return read_livery_payload(data, carid).read_vinyls()
+
+
+def compare_vinyls(left: Vinyls | None, right: Vinyls | None) -> dict | None:
+    if left is None or right is None or left.total + right.total == 0:
+        return None
+    shared = sum((left.counts & right.counts).values())
+    return {
+        "score": 200 * shared / (left.total + right.total),
+        "matching": shared,
+        "candidate_layers": left.total,
+        "comparison_layers": right.total,
+    }

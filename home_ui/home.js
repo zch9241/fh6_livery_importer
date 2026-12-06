@@ -1,0 +1,664 @@
+"use strict";
+
+const byId = id => document.getElementById(id);
+const titles = {
+  full: "新建导入批次", unpack: "仅解包", dedupe: "解包并查重", dedupe_existing: "为已有批次查重",
+};
+const stages = {
+  unpacked: "仅解包", dedupe_pending: "查重中断", batch: "同批审核", save: "存档审核",
+  metadata: "元数据预览", import: "导入与恢复", invalid: "批次记录有误",
+};
+const phases = {validate: "校验路径", backup: "全量备份", unpack: "解包", dedupe: "精确查重", review: "打开审核"};
+const pages = ["landing", "tools", "continue", "batch", "settings", "job", "author", "cache"];
+const batchPathFields = ["source", "staging", "backup", "save"];
+const jobStorage = "fh6-active-job";
+const state = {home: null, page: "landing", mode: null, batch: null, confirmation: null, running: false};
+
+function node(tag, text, className) {
+  const element = document.createElement(tag);
+  if (text !== undefined) element.textContent = text;
+  if (className) element.className = className;
+  return element;
+}
+
+function button(text, onClick, className = "border") {
+  const element = node("button", text, className);
+  element.type = "button";
+  element.addEventListener("click", onClick);
+  return element;
+}
+
+function link(text, href, className = "button") {
+  const element = node("a", text, className);
+  element.href = href;
+  return element;
+}
+
+const errorTitles = {
+  "load-error": "首页加载失败", "batch-error": "批次操作失败", "manifest-error": "批次清单读取失败",
+  "settings-message": "设置操作失败", "author-status": "存档作者操作失败", "cache-status": "缓存操作失败",
+  "author-car-error": "车型名称读取失败", "author-selected-error": "所选涂装读取异常",
+  "job-status": "批次任务异常", "warning": "设置读取异常",
+};
+
+function message(id, text, isError = false, title = errorTitles[id]) {
+  const element = byId(id);
+  if (text && isError) element.replaceChildren(MaterialUI.errorDetails(title, text));
+  else if (element.textContent !== (text || "")) element.textContent = text || "";
+  element.hidden = !text;
+  element.classList.toggle("message-error", isError);
+}
+
+function readPath(input) {
+  const value = input.value.trim();
+  return value.startsWith('"') && value.endsWith('"') ? value.slice(1, -1) : value;
+}
+
+function details(values) {
+  const list = node("dl");
+  for (const [label, value] of values) {
+    if (value !== undefined && value !== null && value !== "") list.append(node("dt", label), node("dd", value));
+  }
+  return list;
+}
+
+async function api(route, data) {
+  const response = await MaterialUI.request("api/" + route, data === undefined ? {} : {
+    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data),
+  });
+  return MaterialUI.readJSON(response);
+}
+
+function show(page) {
+  state.page = page;
+  for (const id of pages) byId(id).hidden = id !== page;
+  byId("home").hidden = page === "landing";
+  byId("home").disabled = state.running;
+  byId(page + "-title")?.focus();
+}
+
+function pathField(id, label, kind, errorId, help) {
+  const group = node("div", undefined, "form-field");
+  const caption = node("label", label);
+  const row = node("div", undefined, "path-row");
+  const field = node("div", undefined, "field border path-input");
+  const input = node("input");
+  const error = node("div", "", "field-error");
+  caption.htmlFor = input.id = id;
+  error.id = id + "-field-error";
+  error.hidden = true;
+  input.setAttribute("aria-describedby", error.id);
+  input.type = "text";
+  input.spellcheck = false;
+  input.autocomplete = "off";
+  if (help) {
+    caption.dataset.tooltip = help;
+    MaterialUI.withHelp(input, help);
+  }
+  input.addEventListener("input", () => fieldError(id, ""));
+  const browse = button("浏览…", async () => {
+    browse.disabled = true;
+    try {
+      const result = await api("pick", {kind, initial: readPath(input)});
+      if (result.path) {
+        input.value = result.path;
+        input.dispatchEvent(new Event("input", {bubbles: true}));
+        if (id === "manifest") await inspect();
+      }
+    } catch (failure) {
+      message(errorId, failure.message, true, "无法选择" + label);
+    } finally {
+      browse.disabled = false;
+      input.focus();
+    }
+  });
+  browse.setAttribute("aria-label", "浏览" + label);
+  MaterialUI.withHelp(browse, "打开本机选择器");
+  field.append(input);
+  row.append(field, browse);
+  group.append(caption, row, error);
+  return group;
+}
+
+function fieldError(id, text) {
+  const input = byId(id);
+  if (!input || !byId(id + "-field-error")) return false;
+  const error = byId(id + "-field-error");
+  error.replaceChildren();
+  if (text) error.append(MaterialUI.errorDetails((input.labels?.[0]?.textContent || "路径") + "校验失败", text));
+  error.hidden = !text;
+  input.setAttribute("aria-invalid", String(Boolean(text)));
+  return true;
+}
+
+function batchError(error) {
+  const attached = error.field && !byId(error.field)?.closest("[hidden]") && fieldError(error.field, error.message);
+  message("batch-error", attached ? "" : error.message, true);
+  if (attached) byId(error.field).focus();
+}
+
+function invalidatePreview() {
+  state.confirmation = null;
+  byId("preview").hidden = true;
+  byId("start").hidden = true;
+}
+
+function configureSave(prefix = "") {
+  const {saves, checked, detection_errors = []} = state.home;
+  const field = name => byId(prefix + name);
+  const select = field("detected-save");
+  select.replaceChildren(new Option("请选择存档", ""));
+  saves.forEach((save, index) => {
+    const modified = new Date(save.modified_at * 1000).toLocaleString();
+    select.append(new Option(`${save.account} | ${save.path} | ${modified}`, String(index)));
+  });
+  field("save-candidates").hidden = saves.length < 2;
+  field("save-detection").textContent = saves.length > 1 ? "发现多个有效存档，请选择或浏览。"
+    : saves.length === 1 ? "已预先填写了识别到的存档" : "未找到有效存档，请输入完整路径或浏览。";
+  field("checked").hidden = Boolean(saves.length) || !checked.length;
+  field("checked").querySelector("ul").replaceChildren(...checked.map(path => node("li", path)));
+  field("detection-errors").replaceChildren();
+  if (detection_errors.length) field("detection-errors").append(MaterialUI.errorDetails("部分存档位置无法识别", detection_errors.join("\n")));
+  field("save").value = saves.length === 1 ? saves[0].path : "";
+  field("save-copy").checked = saves.length === 1 && saves[0].copy;
+}
+
+function selectDetectedSave(event, prefix = "") {
+  const choice = state.home.saves[event.target.value];
+  byId(prefix + "save").value = choice?.path || "";
+  byId(prefix + "save-copy").checked = Boolean(choice?.copy);
+  fieldError(prefix + "save", "");
+}
+
+function selectMode(mode) {
+  state.mode = mode;
+  const existing = mode === "dedupe_existing";
+  const values = state.home.settings.values;
+  byId("batch-title").textContent = titles[mode];
+  byId("source").value = values.download_root || "";
+  byId("staging").value = values.staging_root;
+  byId("backup").value = values.backup_root;
+  byId("source").closest(".form-field").hidden = existing;
+  byId("staging").closest(".form-field").hidden = existing;
+  byId("backup").closest(".form-field").hidden = mode !== "full";
+  byId("save-fields").hidden = mode === "unpack" || (existing && Boolean(state.batch.save_path));
+  configureSave();
+  for (const field of batchPathFields) fieldError(field, "");
+  message("batch-error", "");
+  invalidatePreview();
+  show("batch");
+}
+
+function batchInputs() {
+  const mode = state.mode;
+  const data = {mode};
+  if (mode === "dedupe_existing") data.manifest = state.batch.manifest;
+  else {
+    data.source = readPath(byId("source"));
+    data.staging = readPath(byId("staging"));
+  }
+  if (mode === "full") data.backup = readPath(byId("backup"));
+  if (!byId("save-fields").hidden) {
+    data.save = readPath(byId("save"));
+    data.save_copy = byId("save-copy").checked;
+  }
+  return data;
+}
+
+async function preview(event) {
+  event.preventDefault();
+  const data = batchInputs();
+  const isCurrent = () => state.page === "batch" && JSON.stringify(data) === JSON.stringify(batchInputs());
+  const control = byId("preview-button");
+  control.disabled = true;
+  invalidatePreview();
+  for (const field of batchPathFields) fieldError(field, "");
+  message("batch-error", "");
+  try {
+    const result = await api("preview", data);
+    if (!isCurrent()) return;
+    const full = state.mode === "full";
+    byId("preview").replaceChildren(details([
+      ["下载目录", result.source], ["暂存位置", result.staging],
+      ["所选存档", result.save_path], [full ? "实际写入位置" : "查重比较位置", result.save_root],
+      ["全量恢复范围", full ? result.account : null], ["备份根目录", full ? result.backup : null],
+    ]));
+    if (!full && result.save_root) byId("preview").append(node("p", "查重将清理本批暂存中的精确重复项。"));
+    byId("preview").hidden = false;
+    byId("start").hidden = false;
+    state.confirmation = {...data, confirmation: result, id: crypto.randomUUID()};
+    byId("start").focus();
+  } catch (error) {
+    if (isCurrent()) batchError(error);
+  } finally {
+    control.disabled = false;
+  }
+}
+
+function renderRecent() {
+  const list = byId("recent");
+  list.replaceChildren();
+  for (const info of state.home.recent) {
+    const row = node("li");
+    const name = info.manifest.split(/[\\/]/).at(-2);
+    const date = info.created_at ? new Date(info.created_at).toLocaleString() : "";
+    row.append(button(name, () => {
+      byId("manifest").value = info.manifest;
+      inspect();
+    }), node("p", [stages[info.stage], info.imported ? "有导入记录" : null, date].filter(Boolean).join(" / "), "muted"));
+    if (info.error) row.append(MaterialUI.errorDetails("批次清单读取失败", info.manifest + "\n" + info.error));
+    if (info.save_path) row.append(node("p", info.save_path, "muted"));
+    list.append(row);
+  }
+  if (state.home.recent_errors?.length) {
+    const row = node("li");
+    row.append(MaterialUI.errorDetails("部分批次记录无法读取", state.home.recent_errors.join("\n")));
+    list.append(row);
+  } else if (!list.childElementCount) list.append(node("li", "暂无最近批次。", "muted"));
+}
+
+async function inspect() {
+  const input = byId("manifest");
+  const value = input.value;
+  const panel = byId("inspection");
+  panel.hidden = true;
+  fieldError("manifest", "");
+  message("manifest-error", "");
+  try {
+    const result = await api("inspect", {manifest: readPath(input)});
+    if (value !== input.value) return;
+    state.batch = result;
+    panel.replaceChildren(details([
+      ["批次清单", result.manifest], ["阶段", stages[result.stage]], ["绑定存档", result.save_path],
+      ["已处理压缩包", result.archives_scanned], ["解包所得候选", result.candidate_count],
+      ["处理错误", result.errors.length],
+    ]));
+    const allFailed = result.errors.length && !result.candidate_count && !result.imported;
+    if (allFailed) panel.append(node("p", "没有可用的候选涂装。", "notice"));
+    if (result.errors.length) panel.append(scanErrors(result.errors));
+    if (!allFailed && ["unpacked", "dedupe_pending"].includes(result.stage)) {
+      if (result.stage === "dedupe_pending") panel.append(node("p", "上次查重清理未完成。将使用本批原来绑定的存档重试。"));
+      panel.append(button(result.stage === "unpacked" ? "先查重" : "继续查重", () => selectMode("dedupe_existing"), "primary"));
+    } else if (!allFailed) {
+      const request = {mode: "open", manifest: result.manifest, id: crypto.randomUUID()};
+      const actions = node("div", undefined, "actions");
+      actions.append(button("打开审核", () => startJob(request), "primary"));
+      if (result.imported) {
+        actions.append(button("游戏内位置", () => startJob(request, "locations")),
+          button("恢复", () => startJob(request, "restore")));
+      }
+      panel.append(actions);
+    }
+    panel.hidden = false;
+  } catch (error) {
+    if (value !== input.value) return;
+    if (error.field) fieldError("manifest", error.message);
+    else message("manifest-error", error.message, true);
+  }
+}
+
+const settingsGroups = [
+  {
+    title: "目录与存档",
+    paths: [
+      ["save_path", "存档目录", "directory", "默认使用的 ContainersRoot 存档目录。"],
+      ["download_root", "下载目录", "directory", "新建批次时预填的涂装下载目录。"],
+      ["staging_root", "暂存根目录", "directory", "存放解包文件、审核清单和批次记录的目录。"],
+      ["backup_root", "备份根目录", "directory", "存放游戏存档全量备份的目录。"],
+    ],
+  },
+  {
+    title: "解包限制",
+    numbers: [
+      ["unpack_max_mib", "批次展开字节上限（MiB）", "单批解包允许展开的数据总量。", 1, 1048576],
+      ["unpack_max_files", "批次展开文件数上限（个）", "单批解包允许展开的文件总数。", 1, 1000000],
+      ["unpack_max_depth", "压缩包最大嵌套深度（层）", "允许继续解包内层压缩包的最大层数。", 1, 16],
+      ["unpack_timeout_seconds", "单个外部解包超时（秒）", "每次调用外部解包工具允许等待的最长时间。", 1, 3600],
+    ],
+  },
+  {
+    title: "涂装审核",
+    paths: [["cars_json", "自定义车型 JSON", "cars_json", "优先使用所选的本地文件。留空时从车型表 CDN 获取名称。"]],
+    numbers: [["similarity_threshold", "涂装相似度阈值（%）", "达到该相似度的同车型涂装，会在同批审核这一步被列入近似对照。", 0, 100]],
+  },
+  {
+    title: "定位模式",
+    modes: [
+      ["listen", "监听用户输入定位", "用户手动滑动滚轮，程序监听并提示剩余距离"],
+      ["simulated", "模拟按键定位", "程序模拟发送方向键自动定位（不推荐）"],
+    ],
+    numbers: [
+      ["key_hold_ms", "定位键按住时间（ms）", "模拟定位时，每次方向键从按下到松开的时长", 1],
+      ["key_gap_ms", "定位键间隔（ms）", "模拟定位时，松开一个方向键后到按下下一键之间的等待时间", 0],
+    ],
+  },
+];
+const settingsPaths = settingsGroups.flatMap(({paths = []}) => paths);
+const settingsNumbers = settingsGroups.flatMap(({numbers = []}) => numbers);
+
+function buildSettingsForm() {
+  const fields = byId("settings-fields");
+  for (const {title, paths = [], numbers = [], modes} of settingsGroups) {
+    const category = node("fieldset", undefined, "settings-group");
+    category.append(node("legend", title));
+    if (modes) {
+      const choices = node("div", undefined, "navigation-modes");
+      for (const [value, label, description] of modes) {
+        const caption = node("label", undefined, "check");
+        const input = node("input");
+        input.type = "radio";
+        input.name = "navigation_mode";
+        input.value = value;
+        input.checked = value === "listen";
+        caption.dataset.tooltip = description;
+        input.setAttribute("aria-description", description);
+        caption.append(input, label);
+        choices.append(caption);
+      }
+      category.append(choices);
+    }
+    for (const [field, label, kind, description] of paths) {
+      category.append(pathField("setting-" + field, label, kind, "settings-message", description));
+      if (field === "cars_json") category.append(byId("cars-cdn-field").content.cloneNode(true));
+      if (field === "save_path") {
+        const checkbox = node("input");
+        checkbox.type = "checkbox";
+        checkbox.id = "setting-save_is_copy";
+        const caption = node("label", undefined, "check");
+        caption.dataset.tooltip = "所选目录是独立的 ContainersRoot 存档副本时启用。";
+        caption.append(checkbox, "使用存档副本");
+        category.append(caption);
+      }
+    }
+    if (numbers.length) {
+      const grid = node("div", undefined, "settings-numbers");
+      for (const [field, label, description, min, max] of numbers) {
+        const group = node("div", undefined, "form-field");
+        const caption = node("label", label);
+        const fieldControl = node("div", undefined, "field border settings-number no-margin");
+        const input = node("input");
+        caption.htmlFor = input.id = "setting-" + field;
+        input.type = "number";
+        input.required = true;
+        input.min = min;
+        if (max !== undefined) input.max = max;
+        caption.dataset.tooltip = description;
+        MaterialUI.withHelp(input, description);
+        fieldControl.append(input);
+        group.append(caption, fieldControl);
+        grid.append(group);
+      }
+      category.append(grid);
+      if (modes) {
+        const simulated = category.querySelector('[value="simulated"]');
+        const update = () => {
+          grid.hidden = !simulated.checked;
+          for (const input of grid.querySelectorAll("input")) input.disabled = grid.hidden;
+        };
+        category.addEventListener("change", update);
+        update();
+      }
+    }
+    fields.append(category);
+  }
+}
+
+function showSettings() {
+  const {values} = state.home.settings;
+  byId("setting-cars_cdn_url").value = values.cars_cdn_url ?? "";
+  for (const [field] of [...settingsPaths, ...settingsNumbers]) byId("setting-" + field).value = values[field] ?? "";
+  byId("setting-save_is_copy").checked = values.save_is_copy;
+  const mode = byId("settings-form").elements.navigation_mode;
+  mode.value = values.simulated_navigation ? "simulated" : "listen";
+  [...mode].find(input => input.checked).dispatchEvent(new Event("change", {bubbles: true}));
+  AppearanceSettings.load(values);
+}
+
+async function saveSettings(reset = false) {
+  const payload = {revision: state.home.settings.revision, reset};
+  if (!reset) {
+    payload.values = {save_is_copy: byId("setting-save_is_copy").checked,
+      simulated_navigation: byId("settings-form").elements.navigation_mode.value === "simulated"};
+    Object.assign(payload.values, AppearanceSettings.values());
+    payload.values.cars_cdn_url = byId("setting-cars_cdn_url").value.trim() || null;
+    for (const [field] of settingsPaths) {
+      const input = readPath(byId("setting-" + field));
+      if (input || !["staging_root", "backup_root"].includes(field)) payload.values[field] = input || null;
+    }
+    for (const [field] of settingsNumbers) {
+      const input = byId("setting-" + field);
+      payload.values[field] = input.disabled ? state.home.settings.values[field] : input.valueAsNumber;
+    }
+  }
+  const form = byId("settings-form");
+  const controls = [...form.querySelectorAll("button")];
+  controls.forEach(control => control.disabled = true);
+  try {
+    state.home.settings = await api("settings", payload);
+    await MaterialUI.refreshAppearance();
+    showSettings();
+    message("settings-message", reset ? "已恢复默认设置。" : "设置已保存。");
+    await refreshHome();
+  } catch (error) {
+    message("settings-message", error.message, true);
+  } finally {
+    controls.forEach(control => control.disabled = false);
+  }
+}
+
+function historyLink(url, view) {
+  return url + "?history=1#" + (view === "locations" ? "game-locations-title" : "restore-actions");
+}
+
+function showJob(job, view) {
+  const active = job.status === "running";
+  state.running = active;
+  if (state.page !== "job") show("job");
+  byId("home").disabled = active;
+  const progress = job.progress || {};
+  byId("backup-progress").hidden = !active || job.phase !== "backup";
+  const order = {
+    full: ["validate", "backup", "unpack", "dedupe", "review"],
+    unpack: ["validate", "unpack"],
+    dedupe: ["validate", "unpack", "dedupe"],
+    dedupe_existing: ["validate", "dedupe", "review"],
+    open: ["validate", "review"],
+  }[job.mode] || ["validate"];
+  const index = order.indexOf(job.phase);
+  byId("steps").replaceChildren(...order.map((phase, position) => {
+    const step = node("li", phases[phase]);
+    if (position === index && active) step.setAttribute("aria-current", "step");
+    return step;
+  }));
+  const panel = byId("result");
+  panel.replaceChildren();
+  if (active) {
+    let text = phases[job.phase] + "…";
+    if (progress.count !== undefined) {
+      text += ` 已处理 ${progress.count} / ${progress.total} ${job.phase === "backup" ? "个文件" : "份候选"}`;
+      if (job.phase === "backup" && progress.count === progress.total) text += "，正在校验备份。";
+    } else if (progress.archives !== undefined) {
+      text += ` 已处理 ${progress.archives} 个压缩包，暂存 ${progress.candidates} 份，错误 ${progress.errors} 项。`;
+    }
+    message("job-status", text);
+    return;
+  }
+
+  jobStorageAccess("clear");
+  if (job.status === "error") {
+    message("job-status", job.error, true, phases[job.phase] + "失败");
+    if (job.manifest) panel.append(details([["批次清单", job.manifest]]), continueLink(job.manifest));
+    else if (job.batch) panel.append(details([["批次位置", job.batch]]));
+    return;
+  }
+
+  const result = job.result;
+  const errors = result.errors || [];
+  if (result.review && !errors.length && !result.warning) {
+    location.assign(view && result.history ? historyLink(result.review, view) : result.review);
+    return;
+  }
+  message("job-status", errors.length && !result.candidate_count ? "没有可用的候选涂装。" : "批次任务已完成。");
+  panel.append(details([
+    ["批次清单", result.manifest], ["已处理压缩包", result.archives_scanned],
+    ["暂存候选", result.candidate_count], ["查重后保留", result.retained], ["处理错误", errors.length],
+  ]));
+  if (result.warning) panel.append(MaterialUI.errorDetails("批次任务提醒", result.warning));
+  if (errors.length) panel.append(scanErrors(errors));
+  const actions = node("div", undefined, "actions");
+  if (result.review) actions.append(link("打开审核", result.review, "button primary"));
+  if (result.manifest && !result.review) actions.append(continueLink(result.manifest));
+  panel.append(actions);
+}
+
+function scanErrors(errors) {
+  const list = node("ul");
+  for (const error of errors) {
+    const sources = [error.source_archive, ...(error.nested_archives || []), error.directory_path]
+      .filter(part => part && part !== ".");
+    const source = sources.join(" → ") || "下载目录";
+    list.append(node("li", source + " / " + error.message));
+  }
+  const disclosure = MaterialUI.errorDetails(`处理错误（${errors.length} 项）`, "");
+  disclosure.lastElementChild.replaceChildren(list);
+  return disclosure;
+}
+
+function continueLink(manifest) {
+  return link("继续此批次", "?" + new URLSearchParams({manifest}));
+}
+
+async function pollJob(id, view) {
+  try {
+    const job = await api("job/" + id);
+    showJob(job, view);
+    if (job.status === "running") setTimeout(() => pollJob(id, view), 450);
+  } catch (error) {
+    byId("backup-progress").hidden = true;
+    message("job-status", error.message, true, "读取批次进度失败");
+    byId("result").replaceChildren(button("重试读取进度", () => pollJob(id, view)));
+    state.running = false;
+    byId("home").disabled = false;
+  }
+}
+
+function jobStorageAccess(action, value) {
+  try {
+    if (action === "read") return sessionStorage.getItem(jobStorage);
+    if (action === "save") sessionStorage.setItem(jobStorage, value);
+    else sessionStorage.removeItem(jobStorage);
+  } catch (error) {
+    message("storage-warning", "浏览器限制了本页的会话存储，刷新后可能无法自动找回任务进度。\n" + error.message,
+      true, "任务进度记录不可用");
+  }
+}
+
+async function startJob(request, view) {
+  if (!request || state.running) return;
+  state.running = true;
+  const page = state.page;
+  jobStorageAccess("save", JSON.stringify({id: request.id, view}));
+  try {
+    const job = await api("start", request);
+    showJob(job, view);
+    if (job.status === "running") pollJob(job.id, view);
+  } catch (error) {
+    state.running = false;
+    jobStorageAccess("clear");
+    if (page === "batch") batchError(error);
+    else message("manifest-error", error.message, true);
+  }
+}
+
+async function refreshHome() {
+  state.home = await api("home");
+  message("warning", state.home.settings.warning, true);
+  message("load-error", "");
+  renderRecent();
+}
+
+for (const control of document.querySelectorAll("[data-page]")) {
+  control.disabled = true;
+  control.addEventListener("click", () => {
+    const page = control.dataset.page;
+    if (page in titles) selectMode(page);
+    else {
+      show(page);
+      if (page === "settings") {
+        showSettings();
+        message("settings-message", "");
+      }
+      if (page === "author" || page === "cache") openToolPage(page);
+    }
+  });
+}
+byId("manifest-field").append(pathField("manifest", "批次清单", "manifest", "manifest-error"));
+byId("batch-paths").append(
+  pathField("source", "下载目录", "directory", "batch-error"),
+  pathField("staging", "暂存位置", "directory", "batch-error"),
+  pathField("backup", "备份根目录", "directory", "batch-error"),
+);
+byId("save-field").append(pathField("save", "ContainersRoot 目录", "directory", "batch-error"));
+buildSettingsForm();
+byId("manifest-form").addEventListener("submit", event => { event.preventDefault(); inspect(); });
+byId("manifest").addEventListener("input", () => {
+  byId("inspection").hidden = true;
+  message("manifest-error", "");
+});
+byId("batch-form").addEventListener("input", invalidatePreview);
+byId("batch-form").addEventListener("submit", preview);
+byId("detected-save").addEventListener("change", event => {
+  selectDetectedSave(event);
+  invalidatePreview();
+});
+byId("start").addEventListener("click", () => startJob(state.confirmation));
+byId("settings-form").addEventListener("submit", event => { event.preventDefault(); saveSettings(); });
+byId("reset-settings").addEventListener("click", () => saveSettings(true));
+byId("reload-settings").addEventListener("click", async () => {
+  try {
+    await refreshHome();
+    showSettings();
+    message("settings-message", "已读取当前设置。");
+  } catch (error) {
+    message("settings-message", error.message, true);
+  }
+});
+byId("home").addEventListener("click", async () => {
+  jobStorageAccess("clear");
+  if (location.search) history.replaceState(null, "", location.pathname);
+  show("landing");
+  try {
+    await refreshHome();
+  } catch (error) {
+    message("load-error", error.message, true);
+  }
+});
+
+(async function init() {
+  try {
+    await refreshHome();
+    for (const control of document.querySelectorAll("[data-page]")) control.disabled = false;
+    const savedJob = jobStorageAccess("read");
+    const manifest = new URLSearchParams(location.search).get("manifest");
+    if (savedJob) {
+      let saved;
+      try {
+        saved = JSON.parse(savedJob);
+        if (!saved?.id || typeof saved.id !== "string") throw new Error("缺少任务编号。");
+      } catch (error) {
+        jobStorageAccess("clear");
+        message("storage-warning", "上次保存的任务记录无效。\n" + error.message, true, "无法恢复任务进度");
+        return;
+      }
+      const {id, view} = saved;
+      show("job");
+      pollJob(id, view);
+    } else if (manifest) {
+      show("continue");
+      byId("manifest").value = manifest;
+      inspect();
+    }
+  } catch (error) {
+    message("load-error", error.message, true);
+  }
+})();

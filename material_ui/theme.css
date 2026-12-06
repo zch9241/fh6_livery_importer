@@ -1,0 +1,176 @@
+:root {
+  color-scheme: light dark;
+}
+
+body {
+  color-scheme: inherit;
+  --font: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
+  --primary: light-dark(#4e509e, #c3c3ff);
+  --on-primary: light-dark(#fff, #262865);
+  --primary-container: light-dark(#e2e1ff, #3b3d82);
+  --on-primary-container: light-dark(#191955, #e2e1ff);
+  --secondary-container: light-dark(#e6e4f4, #424257);
+  --on-secondary-container: light-dark(#262539, #e6e4f4);
+  --surface: light-dark(#fbf9ff, #13131b);
+  --surface-container-low: light-dark(#f5f3fc, #1b1b24);
+  --surface-container: light-dark(#efedf7, #202029);
+  --surface-container-high: light-dark(#e9e7f2, #2b2b35);
+  --surface-container-highest: light-dark(#e3e1ec, #363640);
+  --on-surface: light-dark(#1b1b25, #e6e4ef);
+  --on-surface-variant: light-dark(#484857, #c9c6d7);
+  --outline: light-dark(#79798b, #9392a4);
+  --outline-variant: light-dark(#cac7d8, #484858);
+  --error: light-dark(#9c2e27, #ffb4ab);
+  --error-container: light-dark(#ffdad5, #601e18);
+  --on-error-container: light-dark(#410c07, #ffdad5);
+  --inverse-surface: light-dark(#30303b, #e6e4ef);
+  --inverse-on-surface: light-dark(#f4f0ff, #30303b);
+  --paper: var(--surface-container-low);
+  --line: var(--outline-variant);
+  --muted: var(--on-surface-variant);
+  --accent: var(--primary);
+  --accent-soft: var(--primary-container);
+  --danger: var(--error);
+  --danger-soft: var(--error-container);
+  line-height: 1.55;
+  letter-spacing: normal;
+}
+
+body:has(> main) { display: block; }
+
+body[data-accent] {
+  --primary: light-dark(oklch(from var(--theme-seed) min(l, .47) c h), oklch(from var(--theme-seed) max(l, .80) c h));
+  --on-primary: light-dark(white, #151515);
+  --primary-container: light-dark(color-mix(in srgb, var(--primary) 18%, white), color-mix(in srgb, var(--primary) 30%, black));
+  --on-primary-container: light-dark(color-mix(in srgb, var(--primary) 60%, black), white);
+  --secondary-container: var(--primary-container);
+  --on-secondary-container: var(--on-primary-container);
+  --surface: light-dark(color-mix(in srgb, var(--theme-seed) 2%, #fcfcfc), color-mix(in srgb, var(--theme-seed) 4%, #121212));
+  --surface-container-low: color-mix(in srgb, var(--surface) 97%, var(--primary));
+  --surface-container: color-mix(in srgb, var(--surface) 94%, var(--primary));
+  --surface-container-high: color-mix(in srgb, var(--surface) 90%, var(--primary));
+  --surface-container-highest: color-mix(in srgb, var(--surface) 86%, var(--primary));
+}
+
+[hidden] { display: none !important; }
+
+body :is(button, .button) {
+  box-sizing: border-box;
+  block-size: auto;
+  min-block-size: var(--_size);
+  padding-block: .28rem;
+  white-space: normal;
+  line-height: 1.35;
+  text-align: center;
+}
+
+body :is(button, .button):not(.primary, .tonal):not([aria-pressed="true"], [aria-current="true"]) {
+  background-color: transparent;
+  color: var(--primary);
+}
+
+body :is(button, .button).tonal,
+body :is(button, .button):is([aria-pressed="true"], [aria-current="true"]) {
+  background-color: var(--secondary-container);
+  color: var(--on-secondary-container);
+}
+
+body :is(button, .button).text-danger { color: var(--error); }
+body button:disabled { cursor: default; opacity: .55; }
+body :is(code, pre, kbd, samp) { font-family: inherit; }
+body :is(button, a, input, select, summary):focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 3px;
+}
+
+body .field.border {
+  min-inline-size: 0;
+  margin: 0;
+  border-radius: .65rem;
+}
+
+body .field.border > :is(input, select) {
+  color: var(--on-surface);
+  background-color: var(--surface);
+  font: inherit;
+  border-width: 2px;
+  border-color: var(--outline);
+  padding-inline: .875rem;
+}
+
+body .field.border > select { appearance: auto; display: block; cursor: pointer; }
+
+body .field.border > [aria-invalid="true"] { border-color: var(--error); }
+body .field.border > :is(input, select):focus {
+  border-color: var(--primary);
+  outline: none;
+}
+body .field.border > :is(input, select)[aria-invalid="true"]:focus { border-color: var(--error); }
+body .field.border > :is(input, select):not(:focus) { border-width: 1px; padding-inline: calc(.875rem + 1px); }
+
+@supports (appearance: base-select) and selector(select::picker(select)) {
+  body .field.border > select,
+  body .field.border > select::picker(select) { appearance: base-select; }
+  body .field.border > select { display: flex; align-items: center; }
+  body .field.border > select::picker(select) {
+    max-inline-size: calc(100dvw - 1.5rem);
+    margin-block: .25rem;
+    border: 1px solid var(--line);
+    border-radius: .65rem;
+    background: var(--surface);
+    color: var(--on-surface);
+  }
+  body .field.border > select > option {
+    padding: .35rem .65rem;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  body .field.border > select > option:is(:checked, :hover, :focus-visible) {
+    background: var(--secondary-container);
+    color: var(--on-secondary-container);
+  }
+}
+body input:is([type="checkbox"], [type="radio"]) { accent-color: var(--primary); }
+
+body .material-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  border: 0;
+  padding: .45rem .7rem;
+  inline-size: max-content;
+  max-inline-size: min(23rem, calc(100vw - 1.5rem));
+  border-radius: .5rem;
+  background: var(--inverse-surface);
+  color: var(--inverse-on-surface);
+  font-size: .85rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+
+body details.error-details {
+  display: block;
+  min-inline-size: 0;
+  margin-block: .35rem;
+  color: var(--error);
+  overflow-wrap: anywhere;
+}
+body details.error-details > summary {
+  display: list-item;
+  list-style: disclosure-closed inside;
+  cursor: pointer;
+  font-weight: 600;
+}
+body details.error-details[open] > summary { list-style-type: disclosure-open; }
+body .error-reason {
+  padding: .4rem .75rem;
+  border-inline-start: 2px solid var(--error);
+  color: var(--on-surface);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  body *, body *::before, body *::after { transition-duration: 0s !important; }
+}

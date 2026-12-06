@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>FH6 涂装导入器</title>
+  <link id="beer-styles" rel="stylesheet" href="material/beer-5.0.3.min.css">
+  <link rel="stylesheet" href="material/theme.css">
+  <link rel="stylesheet" href="home.css">
+  <script src="material/ui.js" defer></script>
+  <script src="appearance.js" defer></script>
+  <script src="home.js" defer></script>
+  <script src="tools.js" defer></script>
+</head>
+<body>
+  <main>
+    <header>
+      <h1>FH6 涂装导入器</h1>
+      <button id="home" type="button" data-tooltip="返回首页" hidden>返回首页</button>
+    </header>
+    <div id="warning" class="notice" role="status" hidden></div>
+    <div id="load-error" class="message-error" role="alert" hidden></div>
+    <div id="storage-warning" role="status" hidden></div>
+    <section id="landing" aria-label="首页">
+      <div class="choices">
+        <button type="button" class="primary" data-page="full"
+                data-tooltip="全量备份存档、解包和查重，完成后进入审核">
+          <strong>新建导入批次</strong>
+        </button>
+        <button type="button" class="tonal" data-page="continue"
+                data-tooltip="重新审核已有批次，或查看已导入涂装的位置和恢复选项">
+          <strong>继续已有批次</strong>
+        </button>
+      </div>
+      <div class="actions">
+        <button type="button" data-page="tools" data-tooltip="辅助工具">工具</button>
+        <button type="button" data-page="settings" data-tooltip="调整程序的高级设置">高级设置</button>
+      </div>
+    </section>
+    <section id="tools" aria-labelledby="tools-title" hidden>
+      <h2 id="tools-title" tabindex="-1">工具</h2>
+      <div class="choices">
+        <a class="button tonal" href="navigator.html"><strong>涂装定位器</strong></a>
+        <button type="button" class="tonal" data-page="unpack"
+                data-tooltip="从下载目录提取涂装并生成批次清单">
+          <strong>仅解包</strong>
+        </button>
+        <button type="button" class="tonal" data-page="dedupe"
+                data-tooltip="提取涂装并与所选存档进行只读比较">
+          <strong>解包并查重</strong>
+        </button>
+        <button type="button" class="tonal" data-page="author"
+                data-tooltip="查看存档涂装元数据，修改或撤销单条涂装的作者">
+          <strong>修改存档涂装作者</strong>
+        </button>
+        <button type="button" class="tonal" data-page="cache"
+                data-tooltip="按完整快照或整个批次清理备份和暂存">
+          <strong>清理备份与暂存</strong>
+        </button>
+      </div>
+    </section>
+    <section id="author" aria-labelledby="author-title" hidden>
+      <h2 id="author-title" tabindex="-1">修改存档涂装作者</h2>
+      <form id="author-form">
+        <div id="author-save-control"></div>
+        <button type="submit" class="border" data-tooltip="首次读取所选存档时创建并校验全量备份">读取存档</button>
+      </form>
+      <div class="job-progress">
+        <progress id="author-progress" class="circle tool-progress" aria-label="作者操作进度" hidden></progress>
+        <div id="author-status" role="status" tabindex="-1" hidden></div>
+      </div>
+      <div id="author-list-panel" hidden>
+        <div id="author-car-error" class="notice" role="status" hidden></div>
+        <div id="author-location" class="inset"></div>
+        <div class="form-field">
+          <label for="author-filter">搜索涂装</label>
+          <div class="field border no-margin">
+            <input id="author-filter" type="search" placeholder="涂装名称、车型、作者显示名或目录">
+          </div>
+        </div>
+        <label class="check">
+          <input id="author-errors-only" type="checkbox"
+                 data-tooltip="筛选作者显示名为空、两处作者身份字段不一致或相关字段无法读取的涂装">
+          仅显示作者字段异常
+        </label>
+        <div id="author-selection" class="inset" hidden>
+          <p id="author-selected"></p>
+          <div id="author-selected-error" class="message-error" role="status" hidden></div>
+          <div class="actions">
+            <button id="author-change" type="button" class="primary" disabled
+                    data-tooltip="选择当前存档中的作者身份并预览两处身份字段">修改作者</button>
+            <button id="author-undo" type="button" class="border" hidden
+                    data-tooltip="还原这份涂装上一次修改前的作者显示名和两处身份字段">撤销上次作者修改</button>
+          </div>
+        </div>
+        <p id="author-count" class="muted" role="status"></p>
+        <ul id="author-rows" class="tool-list"></ul>
+        <div id="author-pages" class="actions" hidden>
+          <button id="author-prev" type="button" class="border" data-tooltip="显示上一页涂装">上一页</button>
+          <button id="author-next" type="button" class="border" data-tooltip="显示下一页涂装">下一页</button>
+        </div>
+      </div>
+    </section>
+    <section id="cache" aria-labelledby="cache-title" hidden>
+      <h2 id="cache-title" tabindex="-1">清理备份与暂存</h2>
+      <button id="cache-refresh" type="button" class="border" data-tooltip="按当前设置重新读取备份和暂存目录">刷新</button>
+      <div id="cache-status" role="status" tabindex="-1" hidden></div>
+      <div id="cache-results"></div>
+      <div id="cache-groups"></div>
+    </section>
+    <section id="continue" aria-labelledby="continue-title" hidden>
+      <h2 id="continue-title" tabindex="-1">继续已有批次</h2>
+      <form id="manifest-form">
+        <div id="manifest-field"></div>
+        <button type="submit" class="border" data-tooltip="核对清单、暂存文件和查重状态">检查批次</button>
+      </form>
+      <div id="manifest-error" class="message-error" role="alert" hidden></div>
+      <div id="inspection" class="inset" hidden></div>
+      <h3>最近批次</h3>
+      <ul id="recent" class="recent"></ul>
+    </section>
+    <section id="batch" aria-labelledby="batch-title" hidden>
+      <h2 id="batch-title" tabindex="-1"></h2>
+      <form id="batch-form">
+        <div id="batch-paths"></div>
+        <fieldset id="save-fields">
+          <legend>存档</legend>
+          <p id="save-detection" class="muted"></p>
+          <div id="detection-errors"></div>
+          <details id="checked" hidden>
+            <summary>检查过的位置</summary>
+            <ul></ul>
+          </details>
+          <div class="form-field" id="save-candidates" hidden>
+            <label for="detected-save">识别到的存档</label>
+            <div class="field border no-margin"><select id="detected-save"></select></div>
+          </div>
+          <div id="save-field"></div>
+          <label class="check"><input id="save-copy" type="checkbox"
+                                     data-tooltip="用于独立的 ContainersRoot 副本">使用存档副本</label>
+        </fieldset>
+        <div id="batch-error" class="message-error" role="alert" hidden></div>
+        <div class="actions">
+          <button id="preview-button" type="submit" class="border" data-tooltip="校验所选目录并查看影响范围">核对路径</button>
+          <button id="start" type="button" class="primary" data-tooltip="按已核对的目录开始批次任务" hidden>开始</button>
+        </div>
+      </form>
+      <div id="preview" class="inset" aria-live="polite" hidden></div>
+    </section>
+    <section id="settings" aria-labelledby="settings-title" hidden>
+      <h2 id="settings-title" tabindex="-1">高级设置</h2>
+      <form id="settings-form">
+        <fieldset class="settings-group">
+          <legend>主题模式</legend>
+          <div class="mode-list">
+            <label data-tooltip="随 Windows 的应用主题切换浅色与深色"><input type="radio" name="theme_mode" value="system" checked>跟随系统</label>
+            <label data-tooltip="始终使用浅色界面"><input type="radio" name="theme_mode" value="light">浅色</label>
+            <label data-tooltip="始终使用深色界面"><input type="radio" name="theme_mode" value="dark">深色</label>
+          </div>
+        </fieldset>
+        <fieldset class="settings-group">
+          <legend>主题色彩</legend>
+          <div class="theme-colors">
+            <button type="button" id="windows-accent" aria-pressed="true" data-tooltip="使用 Windows 设置里的系统强调色">Windows 强调色</button>
+            <div id="preset-colors"></div>
+            <button type="button" id="choose-color" aria-haspopup="dialog" aria-controls="color-panel" data-tooltip="通过色相、饱和度和亮度自定义界面强调色">自定义颜色</button>
+          </div>
+        </fieldset>
+        <div id="settings-fields"></div>
+        <template id="cars-cdn-field">
+          <div class="form-field">
+            <label for="setting-cars_cdn_url">车型表 CDN 地址</label>
+            <div class="field border no-margin">
+              <input id="setting-cars_cdn_url" type="url" spellcheck="false" placeholder="填写车型 JSON 的完整网址，留空使用默认 CDN">
+            </div>
+          </div>
+        </template>
+        <div id="settings-message" role="status" hidden></div>
+        <div class="actions">
+          <button type="submit" class="primary" data-tooltip="校验并保存当前设置">保存设置</button>
+          <button id="reload-settings" type="button" class="border" data-tooltip="重新读取已保存的本机设置">重新加载</button>
+          <button id="reset-settings" type="button" class="border" data-tooltip="将本机设置恢复为默认值">恢复默认值</button>
+        </div>
+      </form>
+    </section>
+    <section id="job" aria-labelledby="job-title" hidden>
+      <h2 id="job-title" tabindex="-1">批次进度</h2>
+      <ol id="steps" class="steps"></ol>
+      <div class="job-progress">
+        <progress id="backup-progress" class="circle" aria-label="全量备份" hidden></progress>
+        <div id="job-status" role="status"></div>
+      </div>
+      <div id="result"></div>
+    </section>
+  </main>
+  <dialog id="tool-dialog" aria-labelledby="tool-dialog-title"></dialog>
+  <dialog id="color-panel" class="right" aria-labelledby="color-title">
+    <header>
+      <h2 id="color-title">自定义颜色</h2>
+      <button type="button" id="cancel-color" data-tooltip="关闭颜色面板，放弃本次调整。">取消</button>
+      <button type="button" id="confirm-color" class="primary" data-tooltip="选用这个颜色，随后可在高级设置中保存。">确定</button>
+    </header>
+    <div class="color-sample"><span aria-hidden="true"></span><output id="color-hex" aria-label="所选颜色"></output></div>
+    <div class="color-sliders">
+      <label for="color-hue" data-tooltip="调整颜色在色环上的位置。">色相 <span id="hue-value"></span></label>
+      <input type="range" id="color-hue" min="0" max="360" data-tooltip="调整颜色在色环上的位置。">
+      <label for="color-saturation" data-tooltip="调整颜色的鲜艳程度。">饱和度 <span id="saturation-value"></span></label>
+      <input type="range" id="color-saturation" min="0" max="100" data-tooltip="调整颜色的鲜艳程度。">
+      <label for="color-brightness" data-tooltip="调整颜色的明暗。">亮度 <span id="brightness-value"></span></label>
+      <input type="range" id="color-brightness" min="0" max="100" data-tooltip="调整颜色的明暗。">
+    </div>
+  </dialog>
+</body>
+</html>
