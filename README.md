@@ -1,27 +1,45 @@
 # FH6 Livery Importer——地平线6涂装导入器
 
+[![License](https://img.shields.io/badge/License-AGPL--3.0-blue.svg)](LICENSE)
+![Platform](https://img.shields.io/badge/Platform-Windows-blue)
+![Language](https://img.shields.io/badge/Language-Python-3776AB)
+
 这是一个适用于极限竞速：地平线6的，提高从文件导入涂装的效率的辅助工具。
 
 本项目使用 GPT-6 Sol 和 GPT-6 Astra 辅助完成，我只做了开发统筹，UI设计和审核 ~~（震惊瘫坐.jpg）~~
 
- ~~当然这个README是我写的~~
+~~当然这个README是我写的~~
+
+## 功能特性
+
+- **批量解包**：支持 ZIP、RAR、7z、嵌套压缩包及已解压的涂装目录。
+- **重复检测**：检测完全重复及相似涂装，减少重复导入。
+- **元数据管理**：查看车型、涂装名称和作者信息，支持编辑作者信息。
+- **辅助定位**：默认采用基于 Raw Input 的鼠标滚轮辅助定位，无需模拟按键。
+- **存档保护**：提供存档备份、写入保护、单条撤销及全量恢复功能。
+- **批次管理**：保存导入进度，支持中断后继续处理。
 
 ## 使用前必读
 
 > [!IMPORTANT]
-> - 本工具只会对存档内的涂装文件进行读写操作，且在游戏运行/同步进行时，限制为存档只读。
-> - 在不切换设置内定位方式的情况下，本工具只会通过 `Raw Input` 检测用户输入，因此理论上风险比模拟按键输入低，并且作者电脑上一直运行 KMCounter，并没有收到警告邮件。 [（关于Raw Input）](https://learn.microsoft.com/zh-tw/windows/win32/inputdev/about-raw-input)
-> - 本工具在每次运行导入流程前都会备份存档，可在 `backup/`下找到备份文件用于可能的恢复流程
+> - 本工具对游戏存档的修改限于涂装相关操作，并在检测到游戏运行或存档同步时限制写入操作。
+> - 默认的辅助定位功能通过 Windows Raw Input 监听用户的实际输入，不主动模拟键盘或鼠标操作。[关于 Raw Input](https://learn.microsoft.com/zh-cn/windows/win32/inputdev/about-raw-input)
+> - 工具提供导入前的存档备份机制，默认备份目录为 `backup/`。
+> - 请在退出游戏并确认存档同步完成后执行导入或恢复操作。
+
+> [!WARNING]
+> 模拟按键定位为可选功能，默认关闭，启用该功能可能增加反作弊风险。
 
 > [!CAUTION]
-> 作者不对本工具产生的预期以及非预期结果承担任何责任，使用本工具的一切后果由使用者自行承担。
+> 本工具属于非官方第三方工具，无法保证使用过程中不存在存档损坏或账号处罚风险。使用者应自行评估相关风险，并对使用行为及其后果负责。
 
 ## 截图
 
-<img src="./figs/preview_0.png" width="500">
+<h3>导入界面</h3>
+<img src="./figs/preview_0.png" width="100%" alt="主界面">
 
-<img src="./figs/preview_1.png" width="500">
-
+<h3>涂装定位器</h3>
+<img src="./figs/preview_1.png" width="100%" alt="涂装审核界面">
 ---
 
 ## 开发背景
@@ -36,19 +54,48 @@
 3. 使用涂装浏览器等工具，手动寻找并去除重复涂装，删除旧版本涂装
 4. 在游戏中依次定位去重后的涂装，并套用
 
-为了能够提高从文件导入涂装的效率，本程序自动化了上述 1-4 步。
+为了能够提高从文件导入涂装的效率，本程序部分自动化了上述 1-4 步。
 
 依旧由于脑瘫 PG 的扎啤操作，地平线 6 的 mod 检测变得严格，基于按键模拟输入的涂装定位器不再可用，本程序完成了必要的功能（基于监听输入的半自动定位）。
+
+## 环境要求
+
+- Windows 10 / 11
+- Python 3.13+
+- [uv](https://docs.astral.sh/uv/)
+- 《极限竞速：地平线 6》
+
+## 快速开始
+
+克隆仓库：
+
+​```bash
+git clone https://github.com/zch9241/fh6_livery_importer.git
+cd fh6_livery_importer
+​```
+
+安装依赖：
+
+​```bash
+uv sync
+​```
+
+启动工具：
+
+​```bash
+uv run livery_app.py
+​```
+
+也可以在安装依赖后双击 `start_livery_importer.cmd` 启动。
+
+启动后，工具将在默认浏览器中打开本地 Web UI。
+使用期间请保持终端窗口开启。
+
+目前仅提供源码运行方式，从二进制文件启动，我懒不想做（
 
 ## 工具运行流程
 
 ### 1. 启动工具
-
-#### 从源码启动
-
-在 Windows 上打开项目目录，首次使用时运行 `uv sync` 安装依赖。之后双击 `start_livery_importer.cmd`，或在项目目录运行 `uv run livery_app.py`。工具会在浏览器中打开本地首页，使用期间请保持终端窗口打开。
-
-从二进制文件启动，我懒不想做（
 
 ### 2. 从下载涂装到写入存档
 
@@ -115,5 +162,35 @@
 
 全量恢复会把整个目标存档回退到备份时的状态，确认前请核对影响范围。
 
-## 致谢
+## 致谢与参考项目
 
+感谢以下开源项目及其开发者为本项目提供的数据、技术参考和基础组件。
+
+- [FH6 Livery Viewer](https://github.com/Hx-zh/fh6-livery-viewer)：本项目使用其维护的 [`cars.json`](https://github.com/Hx-zh/fh6-livery-viewer/blob/main/cars.json) 车型 ID 与名称对照表。
+- [Forza Horizon Livery Inspector](https://github.com/Dr-hydra/forza-horizon-livery-inspector)：为涂装文件格式及图层数据的解析提供参考与代码支持。
+- [Forza Livery Gallery](https://github.com/gradbradice/forza-livery-gallery)：为涂装浏览与管理功能的开发提供参考。
+- Forza Header Editor (原始仓库未知)：为涂装header解析提供参考。
+- [Beer CSS](https://github.com/beercss/beercss)：本项目使用的 Material Design 前端 UI 框架。
+- [Material Symbols](https://github.com/google/material-design-icons)：本项目使用的图标字体。
+
+## 开源许可（License）
+
+本项目采用 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0）开源。
+
+本项目使用的第三方代码、数据及资源遵循其各自的许可证，具体声明见 [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)。
+
+本项目为非官方社区工具，与 Microsoft、Xbox Game Studios、Playground Games 及 Turn 10 Studios 无官方关联。
+
+## 问题反馈
+
+如果在使用过程中遇到问题，或有新的功能建议，
+欢迎通过 [Issues](https://github.com/zch9241/fh6_livery_importer/issues) 反馈。
+
+提交 Bug 时，建议附带以下信息：
+
+- 操作系统及游戏版本
+- 工具版本或 Git Commit
+- 问题描述及复现步骤
+- 相关报错信息或截图
+
+请勿在公开 Issue 中上传包含个人账号信息的完整游戏存档。

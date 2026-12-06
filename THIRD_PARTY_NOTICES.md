@@ -9,6 +9,11 @@ Copyright 2026 Google LLC. See the [Apache License 2.0](material_ui/LICENSE.mate
 
 The default car-name lookup reads the FH6 section of the [FH6 Livery Viewer car table](https://fastly.jsdelivr.net/gh/hx-zh/fh6-livery-viewer@main/cars.json).
 
+The upstream FH6 Livery Viewer project is licensed under
+[AGPL-3.0](https://github.com/Hx-zh/fh6-livery-viewer/blob/main/LICENSE).
+The car-name table is retrieved at runtime and is not bundled
+with this repository.
+
 ## FH6 surface and decal reader
 
 The FH6 surface and decal reader in `livery_vinyls.py` adapts the
