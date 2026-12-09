@@ -40,7 +40,6 @@
 
 <h3>涂装定位器</h3>
 <img src="./figs/preview_1.png" width="100%" alt="涂装审核界面">
----
 
 ## 开发背景
 
