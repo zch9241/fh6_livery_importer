@@ -18,15 +18,26 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout repository
+      - name: Checkout master
         uses: actions/checkout@v4
+        with:
+          ref: master
+          path: source
+
+      - name: Checkout stats
+        uses: actions/checkout@v4
+        with:
+          ref: stats
+          path: stats
 
       - name: Collect traffic
+        working-directory: stats
         env:
           TRAFFIC_TOKEN: ${{ secrets.TRAFFIC_TOKEN }}
-        run: python3 scripts/collect_traffic.py
+        run: python3 ../source/scripts/collect_traffic.py
 
       - name: Commit statistics
+        working-directory: stats
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -37,5 +48,5 @@ jobs:
             echo "No changes in traffic statistics."
           else
             git commit -m "chore: update traffic statistics"
-            git push
+            git push origin stats
           fi
