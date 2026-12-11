@@ -15,13 +15,15 @@ const labels = {
 };
 const phases = {batch: "同批审核", save: "存档审核", metadata: "元数据预览", import: "导入与恢复"};
 const filters = [
-  ["all", "全部", () => true, "查看本批所有审核记录，包括已决定不导入和已删除暂存副本的涂装。"],
+  ["all", "全部", () => true],
   ["review", "待核对", item => Boolean(item.old_version_error)
-    || ["review", "blocked_save", "blocked_batch", "invalid_stage", "unavailable_save"].includes(item.status),
-    "查看需要做决定的同车对照、目录冲突和暂存文件异常。"],
-  ["pending_import", "待导入", item => item.status === "pending_import", "查看已排入本批待导入清单的涂装。"],
+    || ["review", "blocked_save", "blocked_batch", "invalid_stage", "unavailable_save"].includes(item.status)],
+  ["pending_import", "待导入", item => item.status === "pending_import"],
 ];
-const state = {report: null, id: null, filter: "review", busy: false, comparison: null, selection: [], locationNotice: null};
+const state = {
+  report: null, id: null, filter: "review", busy: false, comparison: null,
+  oldDraft: null, selection: [], locationNotice: null,
+};
 let locationsLoading = false;
 const collator = new Intl.Collator("zh-CN", {numeric: true, sensitivity: "base"});
 const percent = new Intl.NumberFormat("zh-CN", {style: "percent", maximumFractionDigits: 2});
@@ -35,7 +37,9 @@ const backToMetadata = document.querySelector("#back-to-metadata");
 const openImport = document.querySelector("#open-import");
 const review = document.querySelector("#review");
 const saveNavigation = document.querySelector("#save-navigation");
-const progressSteps = review.querySelectorAll(".review-progress li");
+const candidateSearch = document.querySelector("#candidate-search");
+const candidateList = document.querySelector("#candidates");
+const progressSteps = document.querySelectorAll(".review-progress li");
 const batchDialog = document.querySelector("#batch-comparison");
 const authorDialog = document.querySelector("#author-dialog");
 const authorFailuresDialog = document.querySelector("#author-failures-dialog");
@@ -185,6 +189,30 @@ function authorValue(name) {
   return isBlankAuthor(name) ? node("strong", "空", "danger") : name;
 }
 
+function candidateName(item) {
+  return item.card?.name?.trim() ? item.card.name : item.target_name;
+}
+
+function candidateModel(item) {
+  return item.car_name || (item.carid == null ? "车型未知" : `车辆 ID ${formatCarid(item.carid)}`);
+}
+
+function candidateBadge(item) {
+  const badge = node("span", labels[item.status], "ui-badge");
+  if (item.save_conflict || item.batch_conflicts.length || item.old_version_error || item.reason) {
+    badge.dataset.tone = "warning";
+  } else if (item.status === "pending_import") badge.dataset.tone = "active";
+  else if (item.status === "imported") badge.dataset.tone = "success";
+  return badge;
+}
+
+function reviewWarning(title, ...details) {
+  const warning = node("div", null, "ui-notice review-warning");
+  warning.dataset.tone = "warning";
+  warning.append(node("strong", title), ...details);
+  return warning;
+}
+
 function detailFields(entries) {
   const fields = node("dl");
   for (const [key, value] of entries) {
@@ -203,25 +231,34 @@ function pathDisclosure(id, label, path) {
   return details;
 }
 
-function showCard(card, title, source, controls = []) {
-  const element = node("article", null, "card no-margin");
+function showCard(card, {title, source, tools = [], actions = [], fields = []}) {
+  const element = node("article", null, "card compare-card ui-panel no-margin");
   const toolbar = node("div", null, "card-toolbar");
-  toolbar.append(node("h3", title), ...controls);
+  toolbar.append(node("h3", title), ...tools);
+  const media = node("div", null, "review-media");
+  const image = imageFor(card, {preview: true});
+  if (image.matches("button")) image.dataset.reviewFocus = "image-" + title;
+  media.append(image);
   const body = node("div", null, "card-body");
-  const fields = detailFields([
-    ["作者显示名", authorValue(card.author)],
+  const technical = node("details", null, "path-disclosure card-details");
+  const summary = node("summary", "技术详情");
+  summary.dataset.reviewFocus = "details-" + title;
+  technical.append(summary, detailFields([
+    ...fields,
     ["header 身份字段", identityValue(card.header_author_identity)],
     ["C_livery 身份字段", identityValue(card.body_author_identity)],
     ["目录", card.target_name],
     ["来源", source],
-  ]);
-  body.append(node("h4", card.name || "无涂装名称"), fields);
+  ]));
+  body.append(node("h4", card.name?.trim() ? card.name : card.target_name),
+    detailFields([["作者", authorValue(card.author)]]), ...actions);
   if (card.header_author_identity != null && card.body_author_identity != null
       && card.header_author_identity !== card.body_author_identity) {
-    body.append(node("p", "header 与 C_livery 的作者身份字段不同。", "subtle danger"));
+    technical.append(node("p", "header 与 C_livery 的作者身份字段不同。", "subtle danger"));
   }
+  body.append(technical);
   if (card.metadata_error) body.append(errorDetails("元数据读取失败", card.metadata_error));
-  element.append(toolbar, imageFor(card), body);
+  element.append(toolbar, media, body);
   return element;
 }
 
@@ -231,7 +268,7 @@ function vinylScore(score) {
 
 function nameAndVersion(name, sources = []) {
   const version = /(?:\bver(?:sion)?\.?\s*|v\s*|第\s*)(\d+(?:\.\d+)*)(?:\s*版)?(?![\d\w])/i;
-  const text = name.normalize("NFKC");
+  const text = (name ?? "").normalize("NFKC");
   const detected = [text, ...sources.map(sourceName)].map(value => value.match(version)).find(Boolean);
   return {
     name: text.replace(version, "").toLocaleLowerCase().replace(/[\p{P}\p{Z}]/gu, ""),
@@ -256,48 +293,68 @@ function sortComparisons(item, comparisons) {
   });
 }
 
+function selectCandidate(id) {
+  if (state.id === id) return;
+  state.id = id;
+  state.comparison = state.oldDraft = null;
+}
+
 function renderList() {
   const selector = document.querySelector("#filters");
-  const nav = document.querySelector("#candidates");
-  const scrollPosition = nav.scrollTop;
+  const {candidates} = state.report;
+  const normalize = value => String(value ?? "").normalize("NFKC").toLocaleLowerCase();
+  const terms = normalize(candidateSearch.value).trim().split(/\s+/).filter(Boolean);
+  const matches = terms.length ? candidates.filter(item => {
+    const text = [item.card?.name, item.car_name, item.card?.author, item.id, item.target_name,
+      item.card?.target_name, item.carid, formatCarid(item.carid)].map(normalize).join(" ");
+    return terms.every(term => text.includes(term));
+  }) : candidates;
+
+  const stats = document.querySelector("#candidate-stats");
+  stats.replaceChildren();
+  for (const status of ["review", "pending_import", "skipped"]) {
+    const value = node("div");
+    value.append(node("dt", labels[status]), node("dd", String(candidates.filter(item => item.status === status).length)));
+    stats.append(value);
+  }
+
   selector.replaceChildren();
-  for (const [key, label, includes, description] of filters) {
-    const element = button(label + " " + state.report.candidates.filter(includes).length, () => {
+  for (const [key, label, includes] of filters) {
+    const element = button(`${label} ${matches.filter(includes).length}`, () => {
       state.filter = key;
-      nav.scrollTop = 0;
-      if (!state.report.candidates.some(item => item.id === state.id && includes(item))) state.id = null;
-      render();
-    }, null, state.busy);
+      renderSave();
+    }, "border ui-action compact", state.busy);
+    element.dataset.reviewFocus = "filter-" + key;
     element.setAttribute("aria-pressed", String(key === state.filter));
-    selector.append(withHelp(element, description));
+    selector.append(element);
   }
-  const includes = filters.find(([key]) => key === state.filter)[2];
-  const items = state.report.candidates.filter(includes);
+  const items = matches.filter(filters.find(([key]) => key === state.filter)[2]);
   if (!items.some(item => item.id === state.id)) {
-    state.id = items[0]?.id ?? null;
-    state.comparison = null;
+    selectCandidate(items[0]?.id ?? null);
   }
-  nav.replaceChildren();
+  const count = document.querySelector("#candidate-count");
+  const countText = `显示 ${items.length} 份（本批 ${candidates.length} 份）`;
+  if (count.textContent !== countText) count.textContent = countText;
+  candidateList.replaceChildren();
   for (const item of items) {
-    const collision = item.save_conflict || item.batch_conflicts.length;
     const element = button(null, () => {
-      state.id = item.id;
-      state.comparison = null;
-      render();
+      const previous = state.id;
+      selectCandidate(item.id);
+      renderSave(element, previous);
     }, "candidate border", state.busy);
+    element.dataset.reviewFocus = "candidate-" + item.id;
     element.setAttribute("aria-current", String(item.id === state.id));
-    element.append(node("strong", item.card?.name || item.target_name), node("span",
-      item.id + " / 车型 " + item.carid + " / " + labels[item.status] + (collision ? " / 同名目录" : ""),
-      collision ? "subtle danger" : "subtle"));
-    nav.append(element);
+    element.append(node("strong", candidateName(item)), node("span", candidateModel(item), "subtle"), candidateBadge(item));
+    candidateList.append(element);
   }
-  if (!items.length) nav.append(node("p", "当前没有符合条件的涂装。", "empty"));
-  nav.scrollTop = scrollPosition;
+  if (!items.length) candidateList.append(node("p", candidates.length ? "无匹配涂装" : "本批没有候选涂装", "ui-empty"));
+  return items;
 }
 
 function deleteButton(item) {
-  const trigger = button("删除暂存副本", () => showDeleteConfirmation(item), "danger", state.busy);
+  const trigger = button("删除暂存副本", () => showDeleteConfirmation(item), "border text-danger ui-action compact", state.busy);
   trigger.setAttribute("aria-haspopup", "dialog");
+  trigger.dataset.reviewFocus = "delete-" + item.id;
   return trigger;
 }
 
@@ -320,41 +377,46 @@ function showDeleteConfirmation(item) {
 
 function exclusionButton(item) {
   const excluded = item.status === "skipped";
-  return withHelp(button(excluded ? "恢复" : "不导入", () => requestReview({
+  const action = button(excluded ? "恢复审核" : "不导入", () => requestReview({
     candidate_id: item.id, action: excluded ? "reset" : "skip",
-  }), null, state.busy), excluded ? "恢复此候选，重新检查当前审核条件。"
-    : "将这份涂装排除在本批导入之外，保留暂存副本和下载原件。");
+  }), "border ui-action compact", state.busy);
+  action.dataset.reviewFocus = "exclude-" + item.id;
+  return action;
 }
 
-function comparisonDetails(comparison, candidate) {
+function comparisonDetails(comparison, candidate, scoreOutlet) {
   const detail = node("div", null, "diff");
   const vinyl = comparison.vinyl_similarity;
+  const score = scoreOutlet || node("div", null, "comparison-score");
   const details = node("details", null, "comparison-details");
-  details.append(node("summary", "详情"));
-  if (vinyl) {
-    const summary = node("p", "纹饰相似度 ");
-    const score = vinylScore(vinyl.score);
-    summary.append(vinyl.score === 100 ? node("strong", score, "full-score") : score);
-    detail.append(summary);
-    details.append(node("p", `左侧 ${vinyl.candidate_layers} 层，右侧 ${vinyl.comparison_layers} 层，匹配 ${vinyl.matching} 层`, "subtle"));
+  const title = node("summary", "比较详情");
+  title.dataset.reviewFocus = "compare-details";
+  details.replaceChildren(title);
+  score.replaceChildren(node("h3", "纹饰相似度"));
+  if (Number.isFinite(vinyl?.score)) {
+    score.append(node("strong", vinylScore(vinyl.score), vinyl.score === 100 ? "full-score" : ""));
+    details.append(detailFields([["左侧纹饰", `${vinyl.candidate_layers} 层`],
+      ["右侧纹饰", `${vinyl.comparison_layers} 层`], ["匹配纹饰", `${vinyl.matching} 层`]]));
   } else {
-    detail.append(node("p", "纹饰相似度无法计算", "subtle"));
     const errors = [candidate.vinyl_error, comparison.card.vinyl_error].filter(Boolean);
-    for (const error of errors.length ? errors : ["两份涂装均无纹饰"]) {
-      details.append(node("p", error, "subtle"));
-    }
+    score.append(node("strong", "无法计算"), node("p", errors.length ? "纹饰读取失败，请查看比较详情。" : "两份涂装均无纹饰。", "subtle"));
+    for (const error of new Set(errors)) details.append(node("p", error, "subtle"));
   }
+  if (!scoreOutlet) detail.append(score);
+  const fields = [];
   if (comparison.same_files.length) {
-    details.append(node("p", "相同文件 " + comparison.same_files.join("、"), "subtle"));
+    fields.push(["相同文件", comparison.same_files.join("、")]);
   }
   if (comparison.unavailable_files.length) {
-    details.append(node("p", "无法读取的文件 " + comparison.unavailable_files.join("、"), "subtle danger"));
+    fields.push(["无法读取的文件", comparison.unavailable_files.join("、")]);
   }
-  detail.append(details);
   if (comparison.same_author) {
-    detail.append(node("p", comparison.author_identity_differs ? "作者同名，身份字段不同" : "同一作者", "subtle"));
+    fields.push(["作者对照", comparison.author_identity_differs ? "作者同名，身份字段不同" : "同一作者"]);
   }
-  if (comparison.directory_conflict) detail.append(node("p", "两份涂装使用同一个目标目录。", "danger"));
+  if (fields.length) details.append(detailFields(fields));
+  if (details.childElementCount > 1) detail.append(details);
+  if (comparison.directory_conflict) detail.append(reviewWarning("两份涂装使用同一目标目录",
+    node("code", comparison.card.target_name)));
   return detail;
 }
 
@@ -368,8 +430,9 @@ function renderBatchDialog(candidates) {
   const heading = node("div", null, "workspace-head");
   heading.append(node("h2", "同批涂装对照"), button("关闭", () => batchDialog.close()));
   const pair = node("div", null, "compare-grid");
-  for (const item of [left, right]) {
-    pair.append(showCard(item.card, "候选 " + item.id, sourcesFor(item), [exclusionButton(item), deleteButton(item)]));
+  for (const [title, item] of [["左侧涂装", left], ["右侧涂装", right]]) {
+    pair.append(showCard(item.card, {title, source: sourcesFor(item), actions: [exclusionButton(item)],
+      fields: [["候选编号", item.id], ["删除操作", deleteButton(item)]]}));
   }
   batchDialog.replaceChildren(heading, pair, comparisonDetails(comparison, left.card));
   if (!batchDialog.open) batchDialog.showModal();
@@ -488,22 +551,29 @@ function renderBatch(focusCandidate) {
   }
 }
 
-function renderSaveComparison(item, controls) {
+function renderSaveComparison(item, controls, content) {
   const comparisons = [...item.comparisons];
+  const deleteAction = deleteButton(item);
   const pair = node("div", null, "compare-grid");
-  pair.append(showCard(item.card, "新涂装", sourcesFor(item), [deleteButton(item)]));
-  workspace.append(pair);
+  pair.append(showCard(item.card, {title: "新涂装", source: sourcesFor(item), fields: [
+    ["候选编号", item.id], ["车辆 ID", formatCarid(item.carid)], ["暂存副本", deleteAction],
+  ]}));
+  content.append(pair);
   if (!comparisons.length) {
-    pair.append(node("p", "当前没有存档对照。", "empty"));
+    const empty = node("section", null, "compare-empty ui-panel");
+    empty.append(node("h3", "已有涂装"), node("p", "没有同车型的存档涂装", "review-media subtle"));
+    pair.append(empty);
     return;
   }
   sortComparisons(item, comparisons);
   const picker = node("select");
-  picker.setAttribute("aria-label", "存档对照");
+  picker.id = "save-comparison-picker";
+  picker.dataset.reviewFocus = "picker";
+  picker.disabled = state.busy;
   for (const other of comparisons) {
-    const score = other.vinyl_similarity ? vinylScore(other.vinyl_similarity.score) : "无纹饰评分";
-    const name = other.card.name || other.card.target_name;
-    const option = node("option", (other.directory_conflict ? "同名冲突　" : "") + `${name} · ${score}`);
+    const score = Number.isFinite(other.vinyl_similarity?.score) ? vinylScore(other.vinyl_similarity.score) : "无纹饰评分";
+    const name = other.card.name?.trim() ? other.card.name : other.card.target_name;
+    const option = node("option", `${other.directory_conflict ? "同名冲突　" : ""}${name}（${score}）`);
     if (other.vinyl_similarity?.score === 100) option.className = "full-score";
     option.value = other.card.target_name;
     picker.append(option);
@@ -513,100 +583,189 @@ function renderSaveComparison(item, controls) {
   if (preferred) picker.value = preferred.card.target_name;
 
   const details = node("div");
-  workspace.append(details);
+  const score = node("div", null, "comparison-score save-score");
+  pair.before(score);
+  content.append(details);
   const sourceControl = node("div", null, "compare-picker");
-  const pickerField = node("div", null, "field border small no-margin");
+  const pickerLabel = node("label", `存档对照（${comparisons.length} 份）`, "subtle");
+  pickerLabel.htmlFor = picker.id;
+  const pickerField = node("div", null, "field border no-margin");
   pickerField.append(picker);
-  sourceControl.append(node("span", comparisons.length + " 份对照", "subtle"), pickerField);
+  sourceControl.append(pickerLabel, pickerField);
   function showSelected() {
     const selected = comparisons.find(other => other.card.target_name === picker.value);
-    const name = selected.card.target_name;
+    const {card} = selected;
+    const name = card.target_name;
+    const updateMark = () => {
+      const pressed = controls.oldDirectory === name;
+      mark.setAttribute("aria-pressed", String(pressed));
+      markLabel.textContent = pressed ? "已标记待删除" : "标记为待删除";
+      if (controls.oldDirectory) {
+        const marked = comparisons.find(other => other.card.target_name === controls.oldDirectory)?.card;
+        controls.summary.replaceChildren(node("strong", "待删除旧版"),
+          node("span", marked?.name?.trim() ? marked.name : controls.oldDirectory),
+          node("span", "请在游戏中手动删除。", "subtle"));
+      } else controls.summary.replaceChildren();
+    };
     const mark = button("标记为待删除", () => {
       controls.oldDirectory = controls.oldDirectory === name ? null : name;
-      controls.oldSha256 = controls.oldDirectory ? selected.card.sha256 : null;
-      mark.setAttribute("aria-pressed", String(controls.oldDirectory === name));
-      controls.summary.textContent = controls.oldDirectory ? "待删除 " + controls.oldDirectory : "";
+      controls.oldSha256 = controls.oldDirectory ? card.sha256 : null;
+      state.oldDraft = {old_directory: controls.oldDirectory, old_sha256: controls.oldSha256};
+      updateMark();
       controls.approve.disabled = controls.blocked || (controls.requiresOldChoice && !controls.oldDirectory);
-    }, null, controls.blocked || Boolean(selected.card.unavailable_files.length));
-    mark.setAttribute("aria-pressed", String(controls.oldDirectory === name));
-    const savedCard = showCard(selected.card, "已有涂装", state.report.save_path + "\\" + name, [
-      sourceControl, withHelp(mark, "标记或取消标记这份存档涂装，方便进游戏后手动删除（仅在选择“加入待导入”功能时有效）"),
-    ]);
+    }, "border ui-action compact mark-old", controls.blocked || Boolean(card.unavailable_files.length));
+    const markIcon = node("span", "check", "ui-icon");
+    markIcon.setAttribute("aria-hidden", "true");
+    const markLabel = node("span");
+    mark.replaceChildren(markIcon, markLabel);
+    mark.dataset.reviewFocus = "mark-old";
+    updateMark();
+    const markArea = node("div", null, "mark-old-area");
+    markArea.append(mark);
+    if (card.unavailable_files.length) markArea.append(node("p", "部分文件无法读取，无法标记待删除。", "subtle danger"));
+    else if (!controls.blocked) markArea.append(node("p", "加入待导入时保存标记。", "subtle"));
+    const savedCard = showCard(card, {title: "已有涂装", source: state.report.save_path + "\\" + name,
+      tools: [sourceControl], actions: [markArea]});
     if (pair.children.length === 2) pair.lastElementChild.replaceWith(savedCard);
     else pair.append(savedCard);
-    details.replaceChildren(comparisonDetails(selected, item.card));
+    details.replaceChildren(comparisonDetails(selected, item.card, score));
   }
   picker.addEventListener("change", () => {
     state.comparison = picker.value;
     showSelected();
-    picker.focus();
+    picker.focus({preventScroll: true});
   });
   showSelected();
 }
 
-function renderWorkspace() {
-  const item = state.report.candidates.find(candidate => candidate.id === state.id);
-  workspace.replaceChildren();
-  if (!item) {
-    workspace.append(node("p", "当前没有符合条件的候选。", "empty"));
-    return;
-  }
+function renderSaveCandidate(item, content, actions) {
   const heading = node("div", null, "workspace-head");
   const identity = node("div");
-  identity.append(node("h2", item.target_name),
-    node("p", labels[item.status] + " / 车型 " + item.carid),
-    node("p", "候选 " + item.id, "subtle"));
-  heading.append(identity);
-  workspace.append(heading);
+  const name = node("h2", candidateName(item));
+  identity.append(name, node("p", candidateModel(item), "subtle"));
+  heading.append(identity, candidateBadge(item));
+  content.append(heading);
 
-  if (item.reason) workspace.append(errorDetails(labels[item.status], item.reason));
   if (["imported", "reverted", "unavailable_save"].includes(item.status)) {
-    if (item.card.name) workspace.append(node("h3", item.card.name));
-    workspace.append(sourcesFor(item));
+    if (item.reason) content.append(reviewWarning(labels[item.status], node("p", item.reason)));
+    content.append(detailFields([["目标目录", item.target_name], ["来源", sourcesFor(item)]]));
     return;
   }
   if (item.status === "removed") {
-    workspace.append(showCard(item.card, labels.removed, sourcesFor(item)));
+    content.append(showCard(item.card, {title: labels.removed, source: sourcesFor(item), fields: [["候选编号", item.id]]}));
     return;
   }
   if (item.save_conflict) {
-    workspace.append(errorDetails("存档目标目录冲突", "存档存在同名目标目录，无法加入待导入清单。 " + item.save_conflict));
+    content.append(reviewWarning("存档目标目录冲突", node("p", "存档已有同名目录，无法加入待导入。"),
+      node("code", state.report.save_path + "\\" + item.save_conflict)));
   }
   if (item.batch_conflicts.length) {
-    workspace.append(errorDetails("批次目标目录冲突", "本批候选 " + item.batch_conflicts.join("、")
-      + " 使用同名目录，请返回同批审核处理。"));
+    content.append(reviewWarning("批次目标目录冲突", node("p", "请返回同批审核，为同名目录保留一份涂装。"),
+      node("code", item.target_name), errorDetails("冲突候选", item.batch_conflicts.join("、"))));
   }
-  if (item.status === "invalid_stage" && !item.reason) {
-    workspace.append(node("p", "暂存文件缺失或已变化，无法加入待导入清单。", "alert"));
+  if (item.status === "invalid_stage") {
+    const warning = reviewWarning(labels[item.status], node("p", "暂存文件缺失或已变化，无法加入待导入。"));
+    if (item.reason) warning.append(errorDetails("查看暂存文件异常详情", item.reason));
+    content.append(warning);
+  } else if (item.reason) {
+    content.append(errorDetails(labels[item.status], item.reason));
   }
-  const decision = state.report.decisions[item.id];
   const requiresOldChoice = Boolean(item.old_version_error);
-  const oldDirectory = requiresOldChoice ? null : decision?.old_directory;
+  const mark = state.oldDraft || (requiresOldChoice ? null : state.report.decisions[item.id]);
   const controls = {
-    oldDirectory, oldSha256: oldDirectory ? decision.old_sha256 : null, requiresOldChoice,
-    summary: node("p", oldDirectory ? "待删除 " + oldDirectory : "", "subtle"),
+    oldDirectory: mark?.old_directory ?? null, oldSha256: mark?.old_sha256 ?? null, requiresOldChoice,
+    summary: node("div", null, "decision-summary"),
     blocked: state.busy || Boolean(item.save_conflict || item.batch_conflicts.length)
       || item.status === "invalid_stage" || item.status === "skipped",
   };
-  if (requiresOldChoice) workspace.append(errorDetails("旧版涂装校验失败", item.old_version_error));
+  if (requiresOldChoice) content.append(reviewWarning("旧版涂装校验失败", node("p", item.old_version_error)));
   controls.approve = button("加入待导入", () => requestReview({
     candidate_id: item.id, action: "approve", old_directory: controls.oldDirectory ?? null,
     old_sha256: controls.oldSha256,
-  }), "primary", controls.blocked || requiresOldChoice);
-  const actions = node("div", null, "actions");
-  actions.append(
-    withHelp(controls.approve,
-    "将当前候选加入待导入清单，并保存选中的待删除标记。"),
-    exclusionButton(item),
-  );
+  }), "primary ui-action", controls.blocked || (requiresOldChoice && !controls.oldDirectory));
+  controls.approve.dataset.reviewFocus = "approve";
+  controls.summary.setAttribute("aria-live", "polite");
+  const decisions = node("div", null, "ui-action-row");
   if (item.action && item.status !== "skipped") {
-    actions.append(withHelp(button(requiresOldChoice ? "清除待删除标记" : "重置",
+    const reset = button(requiresOldChoice ? "清除待删除标记" : "重置审核决定",
       () => requestReview({candidate_id: item.id, action: "reset"}),
-      null, state.busy), "清除当前候选的审核决定和待删除标记，再按现在的存档对照重新判定。"));
+      "border ui-action compact", state.busy);
+    reset.dataset.reviewFocus = "reset";
+    decisions.append(reset);
   }
-  workspace.append(actions, controls.summary);
-  if (item.card) renderSaveComparison(item, controls);
-  else workspace.append(deleteButton(item), sourcesFor(item));
+  decisions.append(exclusionButton(item), controls.approve);
+  actions.append(controls.summary, decisions);
+  if (item.card) renderSaveComparison(item, controls, content);
+  else {
+    const details = node("details", null, "path-disclosure");
+    details.append(node("summary", "技术详情"), detailFields([["候选编号", item.id],
+      ["目标目录", item.target_name], ["来源", sourcesFor(item)], ["暂存副本", deleteButton(item)]]));
+    content.append(details);
+  }
+}
+
+function renderSave(focus = document.activeElement, previousId = state.id) {
+  hideHoverPreview();
+  const listScroll = candidateList.scrollTop;
+  const previousContent = workspace.querySelector(".save-detail");
+  const detailScroll = previousContent?.scrollTop ?? 0;
+  const openDetails = new Set(Array.from(previousContent?.querySelectorAll("details[open] > summary[data-review-focus]") || [],
+    summary => summary.dataset.reviewFocus));
+  const focusKey = review.contains(focus) && focus !== candidateSearch ? focus.dataset.reviewFocus : null;
+  const items = renderList();
+  const index = items.findIndex(item => item.id === state.id);
+  const content = node("div", null, "save-detail");
+  const actionBar = node("div", null, "review-decision-bar");
+  if (index < 0) {
+    const hasCandidates = state.report.candidates.length > 0;
+    const empty = node("div", null, "ui-empty save-empty");
+    empty.append(node("h2", hasCandidates ? "无匹配涂装" : "暂无候选涂装"));
+    if (hasCandidates) empty.append(button("清除筛选", () => {
+      candidateSearch.value = "";
+      state.filter = "all";
+      renderSave(candidateSearch);
+      candidateSearch.focus({preventScroll: true});
+    }, "border ui-action compact", state.busy));
+    content.append(empty);
+  } else {
+    const navigation = node("div", null, "ui-action-row review-neighbors");
+    for (const [offset, label] of [[-1, "上一份"], [1, "下一份"]]) {
+      const next = items[index + offset];
+      const control = button(label, () => {
+        const previous = state.id;
+        selectCandidate(next.id);
+        renderSave(control, previous);
+      }, "border ui-action compact", state.busy || !next);
+      control.dataset.reviewFocus = offset < 0 ? "previous" : "next";
+      navigation.append(control);
+    }
+    actionBar.append(navigation);
+    renderSaveCandidate(items[index], content, actionBar);
+  }
+  if (state.report.game_locations) content.append(renderGameLocations(state.report.game_locations));
+  workspace.replaceChildren(content);
+  if (actionBar.childElementCount) workspace.append(actionBar);
+  if (previousId === state.id) {
+    for (const summary of content.querySelectorAll("details > summary[data-review-focus]")) {
+      if (openDetails.has(summary.dataset.reviewFocus)) summary.parentNode.open = true;
+    }
+    content.scrollTop = detailScroll;
+  }
+  candidateList.scrollTop = listScroll;
+
+  const selected = candidateList.querySelector('[aria-current="true"]');
+  if (focusKey) {
+    const restored = review.querySelector(`[data-review-focus="${CSS.escape(focusKey)}"]`);
+    const closed = restored?.closest("details:not([open])");
+    const usable = restored && !restored.disabled && (!closed || restored === closed.firstElementChild) ? restored : null;
+    (usable || selected || candidateSearch).focus({preventScroll: true});
+  }
+  if (selected && (previousId !== state.id || !previousContent)) {
+    const row = selected.getBoundingClientRect();
+    const list = candidateList.getBoundingClientRect();
+    if (row.top < list.top) candidateList.scrollTop += row.top - list.top - 4;
+    else if (row.bottom > list.bottom) candidateList.scrollTop += row.bottom - list.bottom + 4;
+  }
 }
 
 function formatCarid(carid) {
@@ -1158,7 +1317,7 @@ function showRestorePreview(preview) {
   restoreDialog.showModal();
 }
 
-function render() {
+function render(focus) {
   hideHoverPreview();
   if (!state.report) return;
   const {phase} = state.report;
@@ -1178,8 +1337,11 @@ function render() {
   for (const error of scan.errors) {
     const sources = [error.source_archive, ...(error.nested_archives || []), error.directory_path]
       .filter(part => part && part !== ".");
-    errorList.append(node("li", (sources.join(" → ") || "下载目录") + " / " + error.message));
+    const entry = node("li");
+    entry.append(node("strong", sources.join(" → ") || "下载目录"), node("p", error.message));
+    errorList.append(entry);
   }
+  document.querySelector("#batch-context").hidden = !state.report.batch_id;
   document.querySelector("#batch").textContent = state.report.batch_id;
   document.querySelector("#save-path").hidden = !state.report.save_path;
   document.querySelector("#save-path-value").textContent = state.report.save_path || "";
@@ -1189,24 +1351,36 @@ function render() {
   workspace.setAttribute("aria-busy", String(state.busy));
   workspace.setAttribute("aria-label", phases[phase]);
   saveNavigation.hidden = phase !== "save";
+  const phaseOrder = Object.keys(phases);
   for (const step of progressSteps) {
-    if (step.dataset.phase === state.report.phase) step.setAttribute("aria-current", "step");
+    const key = step.dataset.phase;
+    const current = key === phase;
+    const backup = key === "backup";
+    const done = backup ? Boolean(state.report.backup_manifest) : !historyOnly && phaseOrder.indexOf(key) < phaseOrder.indexOf(phase);
+    if (current) step.setAttribute("aria-current", "step");
     else step.removeAttribute("aria-current");
+    step.dataset.state = done ? "done" : backup ? "missing" : "";
+    const marker = step.querySelector(".step-marker");
+    marker.classList.toggle("ui-icon", done || backup);
+    marker.textContent = done ? "check" : backup ? "remove" : "";
+    step.querySelector(".step-status").textContent = current ? "（当前阶段）" : backup
+      ? (done ? "（有备份记录）" : "（无备份记录）") : done ? "（已通过）" : historyOnly ? "（未核实）" : "（尚未进入）";
   }
-  review.classList.toggle("batch-phase", phase !== "save");
+  review.classList.toggle("batch-phase", isBatch);
+  review.classList.toggle("save-phase", phase === "save");
+  const invalidMarks = phase === "save" && state.report.candidates.filter(item => item.old_version_error).length;
+  const gate = document.querySelector("#metadata-gate");
+  gate.hidden = !invalidMarks;
+  gate.textContent = invalidMarks ? `请先核对 ${invalidMarks} 份待删除旧版。` : "";
   for (const [control, visible] of [[backToBatch, phase === "save"], [backToSave, isMetadata],
     [openMetadata, phase === "save"], [backToMetadata, isImport && !historyOnly], [openImport, isMetadata]]) {
     control.hidden = !visible;
-    control.disabled = state.busy;
+    control.disabled = state.busy || (control === openMetadata && Boolean(invalidMarks));
   }
   if (isBatch) renderBatch();
   else if (isMetadata) renderMetadata();
   else if (isImport) renderImport();
-  else {
-    renderList();
-    renderWorkspace();
-    if (state.report.game_locations) workspace.append(renderGameLocations(state.report.game_locations));
-  }
+  else renderSave(focus);
 }
 
 const historyView = new URLSearchParams(location.search).get("history") === "1";
@@ -1216,9 +1390,12 @@ document.querySelector("#back-to-review").hidden = !historyView;
 
 async function requestReview(choice) {
   if (state.busy) return;
+  const focus = document.activeElement;
+  const previousPhase = state.report?.phase;
   const locating = choice?.action === "locate";
   const comparing = choice?.action === "preview_restore" && choice.restore_kind === "compare";
   state.busy = refresh.disabled = true;
+  candidateSearch.disabled = true;
   for (const control of [backToBatch, backToSave, openMetadata, backToMetadata, openImport]) control.disabled = true;
   workspace.setAttribute("aria-busy", "true");
   for (const control of document.querySelectorAll("#review button, #review select, #batch-comparison button")) {
@@ -1256,13 +1433,20 @@ async function requestReview(choice) {
         {added: "存档已新增", removed: "存档已缺失", modified: "存档已修改"}, "没有文件变更。");
       return;
     }
-    if (state.report && state.report.phase !== report.phase) {
-      state.id = state.comparison = null;
-      state.filter = "review";
+    if (previousPhase && previousPhase !== report.phase) {
       state.selection = [];
       if (batchDialog.open) batchDialog.close();
     }
+    state.oldDraft = null;
     state.report = report;
+    let showCurrent = false;
+    if (report.phase === "save" && choice?.candidate_id === state.id) {
+      const current = report.candidates.find(item => item.id === state.id);
+      if (current && !filters.find(([key]) => key === state.filter)[2](current)) {
+        state.filter = "all";
+        showCurrent = true;
+      }
+    }
     if (report.import_notice) {
       if (report.import_notice.error) notice.replaceChildren(errorDetails("操作未能完成", report.import_notice.text));
       else notice.textContent = report.import_notice.text;
@@ -1273,16 +1457,17 @@ async function requestReview(choice) {
     } else if (choice) {
       const messages = {
         reset: "审核决定已重置。",
-        complete_batch: "同批审核已完成。",
-        reopen_batch: "已返回同批审核。",
-        reopen_save: "已返回存档审核。",
-        open_metadata: "已打开待导入清单的元数据预览。",
+        complete_batch: "",
+        reopen_batch: "",
+        reopen_save: "",
+        open_metadata: "",
         open_import: "请核对待导入清单后确认写入。",
-        reopen_metadata: "已返回元数据预览。",
+        reopen_metadata: "",
         edit_author: "暂存 header 和 C_livery 的作者身份已同步并通过校验。",
         restore_author: "暂存 header 和 C_livery 已恢复为原始内容。",
       };
-      notice.textContent = messages[choice.action] || "审核决定已保存。";
+      notice.textContent = messages[choice.action] ?? "审核决定已保存。";
+      if (showCurrent) notice.append(" 已切换到全部候选，继续显示这份涂装。");
     }
   } catch (error) {
     if (locating) {
@@ -1293,20 +1478,23 @@ async function requestReview(choice) {
     }
   } finally {
     state.busy = refresh.disabled = false;
+    candidateSearch.disabled = false;
     workspace.setAttribute("aria-busy", "false");
     if (!state.report) workspace.replaceChildren(node("p", "无法读取审核批次。", "empty"));
-    render();
+    const restoreFocus = document.activeElement === document.body || document.activeElement === focus;
+    render(restoreFocus ? focus : document.activeElement);
+    if (restoreFocus) {
+      if (previousPhase && state.report?.phase !== previousPhase) {
+        const heading = workspace.querySelector("h2");
+        if (heading) { heading.tabIndex = -1; heading.focus({preventScroll: true}); }
+      } else if (focus === refresh || focus === candidateSearch) focus.focus({preventScroll: true});
+    }
     if (failure && batchDialog.open) batchDialog.prepend(failure);
     if (!choice && historyView && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }
 }
 
-withHelp(backToBatch, "回到同批卡片墙。再次完成同批审核后，可继续存档审核。");
-withHelp(backToSave, "回到存档审核，调整待导入清单。");
-withHelp(openMetadata, "预览待导入涂装，逐条选择是否编辑作者。");
-withHelp(backToMetadata, "回到元数据预览，可调整待导入涂装的作者。");
-withHelp(openImport, "检查同步状态，核对写入目标和清单。");
-withHelp(refresh, "重新读取当前阶段，更新待导入清单、同步状态和游戏内位置。");
+candidateSearch.addEventListener("input", () => renderSave());
 refresh.addEventListener("click", () => requestReview());
 document.addEventListener("visibilitychange", () => { if (!document.hidden) refreshLocations(); });
 setInterval(() => { if (!document.hidden) refreshLocations(); }, 2500);

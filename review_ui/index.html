@@ -13,7 +13,7 @@
   <script src="material/ui.js" defer></script>
   <script src="review.js" defer></script>
 </head>
-<body>
+<body class="review-shell">
   <header class="ui-topbar review-header">
     <div class="review-heading">
       <div class="ui-brand">
@@ -23,43 +23,58 @@
           <h1 class="no-margin">涂装审核</h1>
         </div>
       </div>
-      <p id="batch"></p>
-      <div id="notice" role="status" aria-live="polite"></div>
-      <details id="save-path" class="path-disclosure" hidden>
-        <summary>存档路径</summary>
-        <p id="save-path-value"></p>
-      </details>
     </div>
-    <div class="header-actions">
+    <div class="header-actions ui-action-row">
       <a id="back-to-home" class="button ui-action" href="../../" hidden>返回首页</a>
       <a id="back-to-review" class="button ui-action" href="./" hidden>返回审核</a>
-      <button id="back-to-batch" type="button" hidden>上一步（同批审核）</button>
-      <button id="back-to-save" type="button" hidden>上一步（存档审核）</button>
-      <button id="open-metadata" type="button" class="tonal" hidden>下一步（元数据预览）</button>
-      <button id="back-to-metadata" type="button" hidden>上一步（元数据预览）</button>
-      <button id="open-import" type="button" class="tonal" hidden>下一步（导入与恢复）</button>
       <button id="refresh" type="button" class="border ui-action">刷新审核</button>
     </div>
   </header>
+  <div class="review-flow">
+    <div class="review-flow-row">
+      <ol class="review-progress" aria-label="涂装导入阶段">
+        <li data-phase="backup"><span class="step-marker" aria-hidden="true"></span>全量备份<span class="step-status ui-sr-only"></span></li>
+        <li data-phase="batch"><span class="step-marker" aria-hidden="true"></span>同批审核<span class="step-status ui-sr-only"></span></li>
+        <li data-phase="save"><span class="step-marker" aria-hidden="true"></span>存档审核<span class="step-status ui-sr-only"></span></li>
+        <li data-phase="metadata"><span class="step-marker" aria-hidden="true"></span>元数据预览<span class="step-status ui-sr-only"></span></li>
+        <li data-phase="import"><span class="step-marker" aria-hidden="true"></span>导入与恢复<span class="step-status ui-sr-only"></span></li>
+      </ol>
+      <div class="review-phase-actions ui-action-row">
+        <button id="back-to-batch" type="button" class="border ui-action compact" hidden>返回同批审核</button>
+        <button id="back-to-save" type="button" class="border ui-action compact" hidden>返回存档审核</button>
+        <button id="open-metadata" type="button" class="tonal ui-action compact" aria-describedby="metadata-gate" hidden>进入元数据预览</button>
+        <button id="back-to-metadata" type="button" class="border ui-action compact" hidden>返回元数据预览</button>
+        <button id="open-import" type="button" class="tonal ui-action compact" hidden>进入导入与恢复</button>
+      </div>
+    </div>
+    <div class="review-flow-context">
+      <dl class="review-context">
+        <div id="batch-context" hidden><dt>批次</dt><dd id="batch"></dd></div>
+        <div id="save-path" hidden><dt>审核存档</dt><dd id="save-path-value"></dd></div>
+      </dl>
+      <p id="metadata-gate" class="danger" hidden></p>
+    </div>
+    <div id="notice" role="status" aria-live="polite"></div>
+  </div>
   <details id="scan-summary" class="scan-summary" hidden>
     <summary id="scan-count"></summary>
     <ul id="scan-errors"></ul>
   </details>
-  <main id="review" class="batch-phase">
-    <aside aria-label="审核导航">
-      <ol class="review-progress" aria-label="涂装导入审核进度">
-        <li data-phase="backup"><span class="step-number" aria-hidden="true">1</span>全量备份</li>
-        <li data-phase="batch"><span class="step-number" aria-hidden="true">2</span>同批审核</li>
-        <li data-phase="save"><span class="step-number" aria-hidden="true">3</span>存档审核</li>
-        <li data-phase="metadata"><span class="step-number" aria-hidden="true">4</span>元数据预览</li>
-        <li data-phase="import"><span class="step-number" aria-hidden="true">5</span>导入与恢复</li>
-      </ol>
-      <div id="save-navigation" hidden>
-        <div id="filters" class="filters" aria-label="按审核状态筛选"></div>
-        <nav id="candidates" aria-label="候选涂装"></nav>
+  <main id="review">
+    <aside id="save-navigation" aria-labelledby="candidate-heading" hidden>
+      <div class="candidate-controls">
+        <h2 id="candidate-heading">候选涂装</h2>
+        <dl id="candidate-stats" class="candidate-stats"></dl>
+        <label for="candidate-search">搜索候选</label>
+        <div class="field border no-margin">
+          <input type="search" id="candidate-search" placeholder="名称、车型、作者或编号" autocomplete="off" aria-controls="candidates">
+        </div>
+        <div id="filters" class="ui-action-row" role="group" aria-label="按审核状态筛选"></div>
+        <p id="candidate-count" class="subtle" role="status"></p>
       </div>
+      <nav id="candidates" aria-label="候选涂装"></nav>
     </aside>
-    <section id="workspace" aria-label="涂装对照" aria-busy="true">
+    <section id="workspace" aria-label="涂装审核" aria-busy="true">
       <p class="empty">正在读取本批涂装…</p>
     </section>
   </main>
