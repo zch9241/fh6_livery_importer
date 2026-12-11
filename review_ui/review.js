@@ -47,10 +47,13 @@ const importDialog = document.querySelector("#import-dialog");
 const deleteDialog = document.querySelector("#delete-dialog");
 const restoreDialog = document.querySelector("#restore-dialog");
 const fileChangesDialog = document.querySelector("#file-changes-dialog");
-const hoverPreview = document.querySelector("#hover-preview");
+const detailsDialog = document.querySelector("#livery-details");
+const detailsTitle = document.querySelector("#livery-details-title");
+const detailsBody = detailsDialog.querySelector(".livery-details-body");
+const detailsActions = detailsDialog.querySelector(".livery-details-actions");
 const fullPreview = document.querySelector("#full-preview");
+const fullPreviewTitle = document.querySelector("#full-preview-title");
 const fullImage = fullPreview.querySelector("img");
-let hoverTimer;
 const {withHelp, errorDetails} = MaterialUI;
 
 function node(tag, text, className) {
@@ -82,69 +85,29 @@ function sourcesFor(item) {
   return list;
 }
 
-function hideHoverPreview() {
-  clearTimeout(hoverTimer);
-  hoverPreview.hidden = true;
-}
-
-function showHoverPreview(img) {
-  if (!img.parentElement?.matches(":hover") || !img.naturalWidth || fullPreview.open) return;
-  const rect = img.getBoundingClientRect();
-  const gap = 12;
-  const viewWidth = document.documentElement.clientWidth;
-  const viewHeight = document.documentElement.clientHeight;
-  const ratio = img.naturalWidth / img.naturalHeight;
-  const width = Math.min(640, viewWidth - 2 * gap, viewHeight * .7 * ratio);
-  const height = width / ratio;
-  let left = rect.right + gap;
-  let top = rect.top + (rect.height - height) / 2;
-  if (left + width > viewWidth - gap) {
-    left = rect.left - gap - width;
-    if (left < gap) {
-      left = rect.left + (rect.width - width) / 2;
-      top = viewHeight - rect.bottom >= rect.top ? rect.bottom + gap : rect.top - gap - height;
-    }
-  }
-  hoverPreview.style.width = width + "px";
-  hoverPreview.style.left = Math.max(gap, Math.min(left, viewWidth - width - gap)) + "px";
-  hoverPreview.style.top = Math.max(gap, Math.min(top, viewHeight - height - gap)) + "px";
-  hoverPreview.src = img.currentSrc;
-  hoverPreview.hidden = false;
-}
-
-function imageFor(card, {preview = false} = {}) {
+function imageFor(card) {
   const reason = card.file_errors?.["bigThumb.webp"];
   if (reason) return errorDetails("缩略图读取失败", reason);
   if (!card.thumbnail) return node("div", "无缩略图", "image-placeholder");
-  const img = node("img");
-  img.alt = (card.name || card.target_name) + "的缩略图";
+  const name = card.name?.trim() ? card.name : card.target_name;
+  const img = node("img", null, "responsive");
+  img.alt = name + "的缩略图";
   img.decoding = "async";
-  let element = img;
-  if (preview) {
-    img.classList.add("responsive");
-    img.loading = "lazy";
-    const trigger = button("", () => {
-      hideHoverPreview();
-      fullImage.alt = card.name || card.target_name;
-      fullImage.src = img.currentSrc;
-      fullImage.style.setProperty("--image-ratio", img.naturalWidth / img.naturalHeight);
-      fullPreview.showModal();
-    }, "thumbnail-button", true);
-    trigger.setAttribute("aria-label", "查看全图：" + (card.name || card.target_name));
-    trigger.setAttribute("aria-haspopup", "dialog");
-    trigger.addEventListener("pointerenter", event => {
-      if (event.pointerType !== "mouse") return;
-      hideHoverPreview();
-      hoverTimer = setTimeout(() => showHoverPreview(img), 300);
-    });
-    trigger.addEventListener("pointerleave", hideHoverPreview);
-    img.addEventListener("load", () => { trigger.disabled = false; }, {once: true});
-    trigger.append(img);
-    element = trigger;
-  }
-  img.addEventListener("error", () => element.replaceWith(MaterialUI.thumbnailFailure(img.src, card.target_name + " / bigThumb.webp")));
+  img.loading = "lazy";
+  const trigger = button("", () => {
+    fullPreviewTitle.textContent = name;
+    fullImage.alt = name + "的涂装大图";
+    fullImage.src = img.currentSrc;
+    fullPreview.style.setProperty("--image-ratio", img.naturalWidth / img.naturalHeight);
+    fullPreview.showModal();
+  }, "thumbnail-button", true);
+  trigger.setAttribute("aria-label", `查看「${name}」的大图`);
+  trigger.setAttribute("aria-haspopup", "dialog");
+  img.addEventListener("load", () => { trigger.disabled = false; }, {once: true});
+  img.addEventListener("error", () => trigger.replaceWith(MaterialUI.thumbnailFailure(img.src, card.target_name + " / bigThumb.webp")), {once: true});
+  trigger.append(img);
   img.src = card.thumbnail;
-  return element;
+  return trigger;
 }
 
 fullPreview.querySelector("button").addEventListener("click", () => fullPreview.close());
@@ -152,15 +115,7 @@ fullPreview.addEventListener("click", event => {
   if (event.target === fullPreview) fullPreview.close();
 });
 fullPreview.addEventListener("close", () => fullImage.removeAttribute("src"));
-function hideMovedPreview() {
-  if (!hoverPreview.hidden) hideHoverPreview();
-}
-window.addEventListener("scroll", hideMovedPreview, true);
-window.addEventListener("resize", hideMovedPreview);
-window.addEventListener("blur", hideHoverPreview);
-document.addEventListener("keydown", event => {
-  if (event.key === "Escape") hideHoverPreview();
-});
+detailsDialog.querySelector("button").addEventListener("click", () => detailsDialog.close());
 
 function identityValue(identity) {
   return identity == null ? "无法读取" : node("code", identity, "identity-value");
@@ -209,6 +164,30 @@ function detailFields(entries) {
   return fields;
 }
 
+function detailsButton(label, name, focusKey, describe, needsReview = false) {
+  const trigger = button(label, () => {
+    const {fields, issues = [], extra = [], removable} = describe();
+    detailsTitle.textContent = name;
+    detailsBody.replaceChildren(detailFields(fields), ...extra);
+    if (issues.length) {
+      const list = node("ul", null, "livery-issues");
+      for (const issue of new Set(issues)) list.append(node("li", issue));
+      detailsBody.prepend(reviewWarning("需要核对", list));
+    }
+    detailsActions.replaceChildren(...(removable ? [deleteButton(removable)] : []));
+    detailsDialog.showModal();
+  }, "ui-action compact details-trigger", state.busy);
+  trigger.dataset.reviewFocus = focusKey;
+  trigger.setAttribute("aria-haspopup", "dialog");
+  trigger.setAttribute("aria-label", `查看「${name}」的${label}${needsReview ? "，有信息需核对" : ""}`);
+  if (needsReview) {
+    const badge = node("span", "需核对", "ui-badge");
+    badge.dataset.tone = "warning";
+    trigger.append(badge);
+  }
+  return trigger;
+}
+
 function pathDisclosure(id, label, path) {
   const details = node("details", null, "path-disclosure");
   details.id = id;
@@ -217,33 +196,29 @@ function pathDisclosure(id, label, path) {
   return details;
 }
 
-function showCard(card, {title, source, tools = [], actions = [], fields = []}) {
+function showCard(card, {title, source, tools = [], actions = [], fields = [], removable}) {
   const element = node("article", null, "card compare-card ui-panel no-margin");
   const toolbar = node("div", null, "card-toolbar");
   toolbar.append(node("h3", title), ...tools);
   const media = node("div", null, "review-media");
-  const image = imageFor(card, {preview: true});
+  const image = imageFor(card);
   if (image.matches("button")) image.dataset.reviewFocus = "image-" + title;
   media.append(image);
   const body = node("div", null, "card-body");
-  const technical = node("details", null, "path-disclosure card-details");
-  const summary = node("summary", "技术详情");
-  summary.dataset.reviewFocus = "details-" + title;
-  technical.append(summary, detailFields([
-    ...fields,
-    ["header 身份字段", identityValue(card.header_author_identity)],
-    ["C_livery 身份字段", identityValue(card.body_author_identity)],
-    ["目录", card.target_name],
-    ["来源", source],
-  ]));
-  body.append(node("h4", card.name?.trim() ? card.name : card.target_name),
-    detailFields([["作者", authorValue(card.author)]]), ...actions);
+  const name = card.name?.trim() ? card.name : card.target_name;
+  const issues = [card.metadata_error, card.vinyl_error].filter(Boolean);
   if (card.header_author_identity != null && card.body_author_identity != null
       && card.header_author_identity !== card.body_author_identity) {
-    technical.append(node("p", "header 与 C_livery 的作者身份字段不同。", "subtle danger"));
+    issues.push("header 与 C_livery 的作者身份字段不同。");
   }
-  body.append(technical);
-  if (card.metadata_error) body.append(errorDetails("元数据读取失败", card.metadata_error));
+  const technical = detailsButton("技术详情", name, "details-" + title, () => ({
+    fields: [...fields, ["作者", authorValue(card.author)],
+      ["header 身份字段", identityValue(card.header_author_identity)],
+      ["C_livery 身份字段", identityValue(card.body_author_identity)],
+      ["目录", card.target_name], ["来源", source]],
+    issues, removable,
+  }), Boolean(card.metadata_error));
+  body.append(node("h4", name), detailFields([["作者", authorValue(card.author)]]), ...actions, technical);
   element.append(toolbar, media, body);
   return element;
 }
@@ -285,7 +260,13 @@ function selectCandidate(id) {
   state.comparison = state.oldDraft = null;
 }
 
-function renderList() {
+function emptyCandidateText() {
+  if (!state.report.candidates.length) return "本批没有候选涂装";
+  if (candidateSearch.value.trim()) return "无匹配涂装";
+  return state.filter === "review" ? "暂无待核对涂装" : "暂无待导入涂装";
+}
+
+function renderList(advance) {
   const selector = document.querySelector("#filters");
   const {candidates} = state.report;
   const normalize = value => String(value ?? "").normalize("NFKC").toLocaleLowerCase();
@@ -316,7 +297,11 @@ function renderList() {
   }
   const items = matches.filter(filters.find(([key]) => key === state.filter)[2]);
   if (!items.some(item => item.id === state.id)) {
-    selectCandidate(items[0]?.id ?? null);
+    const index = advance ? candidates.findIndex(item => item.id === state.id) : -1;
+    const visible = new Set(items.map(item => item.id));
+    const next = index < 0 ? items[0] : candidates.slice(index + 1).find(item => visible.has(item.id))
+      ?? candidates.slice(0, index).findLast(item => visible.has(item.id));
+    selectCandidate(next?.id ?? null);
   }
   const count = document.querySelector("#candidate-count");
   const countText = `显示 ${items.length} 份（本批 ${candidates.length} 份）`;
@@ -333,7 +318,7 @@ function renderList() {
     element.append(node("strong", candidateName(item)), node("span", candidateModel(item), "subtle"), candidateBadge(item));
     candidateList.append(element);
   }
-  if (!items.length) candidateList.append(node("p", candidates.length ? "无匹配涂装" : "本批没有候选涂装", "ui-empty"));
+  if (!items.length) candidateList.append(node("p", emptyCandidateText(), "ui-empty"));
   return items;
 }
 
@@ -355,6 +340,7 @@ function showDeleteConfirmation(item) {
   cancel.autofocus = true;
   actions.append(cancel, button("删除暂存副本", () => {
     deleteDialog.close();
+    if (detailsDialog.open) detailsDialog.close();
     requestReview({candidate_id: item.id, action: "remove"});
   }, "border text-danger ui-action"));
   deleteDialog.replaceChildren(title, description, actions);
@@ -370,40 +356,35 @@ function exclusionButton(item) {
   return action;
 }
 
-function comparisonDetails(comparison, candidate, scoreOutlet) {
-  const detail = node("div", null, "diff");
+function comparisonScore(comparison, candidate) {
   const vinyl = comparison.vinyl_similarity;
-  const score = scoreOutlet || node("div", null, "comparison-score");
-  const details = node("details", null, "comparison-details");
-  const title = node("summary", "比较详情");
-  title.dataset.reviewFocus = "compare-details";
-  details.replaceChildren(title);
-  score.replaceChildren(node("h3", "纹饰相似度"));
-  if (Number.isFinite(vinyl?.score)) {
-    score.append(node("strong", vinylScore(vinyl.score), vinyl.score === 100 ? "full-score" : ""));
-    details.append(detailFields([["左侧纹饰", `${vinyl.candidate_layers} 层`],
-      ["右侧纹饰", `${vinyl.comparison_layers} 层`], ["匹配纹饰", `${vinyl.matching} 层`]]));
+  const scored = Number.isFinite(vinyl?.score);
+  const value = scored ? vinylScore(vinyl.score) : "无法计算";
+  const score = node("div", null, "comparison-score");
+  const lines = [];
+  if (scored) {
+    lines.push(`左侧纹饰 ${vinyl.candidate_layers} 层`, `右侧纹饰 ${vinyl.comparison_layers} 层`, `匹配纹饰 ${vinyl.matching} 层`);
   } else {
-    const errors = [candidate.vinyl_error, comparison.card.vinyl_error].filter(Boolean);
-    score.append(node("strong", "无法计算"), node("p", errors.length ? "纹饰读取失败，请查看比较详情。" : "两份涂装均无纹饰。", "subtle"));
-    for (const error of new Set(errors)) details.append(node("p", error, "subtle"));
+    lines.push(candidate.vinyl_error || comparison.card.vinyl_error
+      ? "纹饰读取失败，请在对应涂装的技术详情中查看原因。" : "两份涂装均无纹饰。");
   }
-  if (!scoreOutlet) detail.append(score);
-  const fields = [];
   if (comparison.same_files.length) {
-    fields.push(["相同文件", comparison.same_files.join("、")]);
+    lines.push("相同文件 " + comparison.same_files.join("、"));
   }
   if (comparison.unavailable_files.length) {
-    fields.push(["无法读取的文件", comparison.unavailable_files.join("、")]);
+    lines.push("无法读取的文件 " + comparison.unavailable_files.join("、"));
   }
   if (comparison.same_author) {
-    fields.push(["作者对照", comparison.author_identity_differs ? "作者同名，身份字段不同" : "同一作者"]);
+    lines.push(comparison.author_identity_differs ? "作者同名，身份字段不同" : "同一作者");
   }
-  if (fields.length) details.append(detailFields(fields));
-  if (details.childElementCount > 1) detail.append(details);
-  if (comparison.directory_conflict) detail.append(reviewWarning("两份涂装使用同一目标目录",
-    node("code", comparison.card.target_name)));
-  return detail;
+  score.tabIndex = 0;
+  score.dataset.reviewFocus = "similarity";
+  score.setAttribute("role", "group");
+  score.setAttribute("aria-label", "纹饰相似度 " + value);
+  score.append(node("h3", "纹饰相似度"),
+    node("strong", value, vinyl?.score === 100 ? "full-score" : ""),
+    node("small", scored ? "悬停查看匹配数据" : "悬停查看原因", "subtle"));
+  return withHelp(score, lines.join("\n"));
 }
 
 function renderBatchDialog(candidates, focusKey) {
@@ -421,14 +402,17 @@ function renderBatchDialog(candidates, focusKey) {
   const pair = node("div", null, "compare-grid");
   for (const [title, item] of [["左侧涂装", left], ["右侧涂装", right]]) {
     pair.append(showCard(item.card, {title, source: sourcesFor(item), actions: [exclusionButton(item)],
-      fields: [["候选编号", item.id], ["删除操作", deleteButton(item)]]}));
+      fields: [["候选编号", item.id]], removable: item}));
   }
-  batchDialog.replaceChildren(heading, pair, comparisonDetails(comparison, left.card));
+  batchDialog.replaceChildren(heading, comparisonScore(comparison, left.card));
+  if (comparison.directory_conflict) batchDialog.append(reviewWarning("两份涂装使用同一目标目录",
+    node("span", comparison.card.target_name, "review-warning-path")));
+  batchDialog.append(pair);
   if (!batchDialog.open) batchDialog.showModal();
   else if (focusKey) restoreReviewFocus(batchDialog, focusKey, close);
 }
 
-function galleryCard(item, candidates, openDetails) {
+function galleryCard(item, candidates) {
   const card = node("article", null, "card gallery-card ui-panel no-margin");
   const body = node("div", null, "card-body");
   const head = node("div", null, "gallery-card-head");
@@ -444,25 +428,17 @@ function galleryCard(item, candidates, openDetails) {
   const fields = detailFields([["车型", model], ["作者", author]]);
   fields.className = "gallery-card-fields no-margin";
   body.append(fields);
-  const technical = node("details", null, "path-disclosure");
-  const technicalFields = [
-    ["候选编号", item.id],
-    ["涂装名称", name], ["车型", model], ["作者", typeof author === "string" ? author : author.cloneNode(true)],
-    ["目标目录", directory], ["来源", sourcesFor(item)],
-  ];
-  if (item.car_name) technicalFields.push(["车辆 ID", formatCarid(item.carid)]);
-  if (item.card && !inactive) {
-    technicalFields.push(["header 身份字段", identityValue(item.card.header_author_identity)],
-      ["C_livery 身份字段", identityValue(item.card.body_author_identity)]);
-  }
-  if (!inactive) technicalFields.push(["暂存副本", deleteButton(item)]);
-  const details = node("summary", "详情");
-  details.dataset.reviewFocus = "gallery-details-" + item.id;
-  technical.open = openDetails.has(details.dataset.reviewFocus);
-  technical.append(details, detailFields(technicalFields));
+  const technical = detailsButton("详情", name, "gallery-details-" + item.id, () => {
+    const fields = [["候选编号", item.id], ["车型", model], ["作者", typeof author === "string" ? author : author.cloneNode(true)],
+      ["目标目录", directory], ["来源", sourcesFor(item)]];
+    if (item.car_name) fields.push(["车辆 ID", formatCarid(item.carid)]);
+    if (item.card && !inactive) {
+      fields.push(["header 身份字段", identityValue(item.card.header_author_identity)],
+        ["C_livery 身份字段", identityValue(item.card.body_author_identity)]);
+    }
+    return {fields, issues: [item.reason, item.card?.metadata_error].filter(Boolean), removable: inactive ? null : item};
+  }, Boolean(item.card?.metadata_error && !item.reason));
   if (item.batch_conflicts.length) body.append(node("p", "同名目录冲突", "gallery-alert danger"));
-  if (item.reason) body.append(errorDetails(labels[item.status], item.reason));
-  else if (item.card?.metadata_error) body.append(errorDetails("元数据读取失败", item.card.metadata_error));
   if (!inactive) {
     const actions = node("div", null, "ui-action-row gallery-actions");
     const first = candidates.get(state.selection[0]);
@@ -482,27 +458,25 @@ function galleryCard(item, candidates, openDetails) {
   }
   body.append(technical);
   const media = node("div", null, "review-media");
-  const image = item.card && !inactive ? imageFor(item.card, {preview: true}) : node("div", "无缩略图", "image-placeholder");
+  const image = item.card && !inactive ? imageFor(item.card) : node("div", "无缩略图", "image-placeholder");
   if (image.matches("button")) image.dataset.reviewFocus = "gallery-image-" + item.id;
   media.append(image);
   card.append(media, body);
   return card;
 }
 
-function galleryGrid(ids, candidates, openDetails) {
+function galleryGrid(ids, candidates) {
   const grid = node("div", null, "gallery-grid");
-  for (const id of ids) grid.append(galleryCard(candidates.get(id), candidates, openDetails));
+  for (const id of ids) grid.append(galleryCard(candidates.get(id), candidates));
   return grid;
 }
 
 function renderBatch(focus = document.activeElement, returnFocus) {
-  hideHoverPreview();
   const {candidates: items, batch_conflicts: conflicts, batch_groups: sections} = state.report;
   const candidates = new Map(items.map(item => [item.id, item]));
   state.selection = state.selection.filter(id => candidates.get(id)?.comparisons.length);
   const previousContent = workspace.querySelector(".batch-content");
   const scroll = previousContent?.scrollTop ?? 0;
-  const openDetails = openReviewDetails(previousContent);
   state.showOtherCandidates = previousContent?.querySelector(".gallery-other")?.open ?? state.showOtherCandidates;
   const focusKey = workspace.contains(focus) ? focus.dataset.reviewFocus : null;
   const dialogFocusKey = batchDialog.contains(focus) ? focus.dataset.reviewFocus : null;
@@ -558,7 +532,7 @@ function renderBatch(focus = document.activeElement, returnFocus) {
       const group = node("div", null, "gallery-group");
       group.append(node("h4", candidateModel(candidates.get(ids[0]))));
       if (directory) group.append(node("code", directory, "gallery-directory"));
-      group.append(galleryGrid(ids, candidates, openDetails));
+      group.append(galleryGrid(ids, candidates));
       area.append(group);
     }
     content.append(area);
@@ -570,7 +544,7 @@ function renderBatch(focus = document.activeElement, returnFocus) {
     area.append(summary);
     area.open = state.showOtherCandidates;
     const addCards = () => {
-      if (area.open && area.childElementCount === 1) area.append(galleryGrid(otherIds, candidates, openDetails));
+      if (area.open && area.childElementCount === 1) area.append(galleryGrid(otherIds, candidates));
     };
     area.addEventListener("toggle", () => {
       if (!area.isConnected) return;
@@ -590,11 +564,9 @@ function renderBatch(focus = document.activeElement, returnFocus) {
 
 function renderSaveComparison(item, controls, content) {
   const comparisons = [...item.comparisons];
-  const deleteAction = deleteButton(item);
   const pair = node("div", null, "compare-grid");
-  pair.append(showCard(item.card, {title: "新涂装", source: sourcesFor(item), fields: [
-    ["候选编号", item.id], ["车辆 ID", formatCarid(item.carid)], ["暂存副本", deleteAction],
-  ]}));
+  pair.append(showCard(item.card, {title: "新涂装", source: sourcesFor(item), removable: item,
+    fields: [["候选编号", item.id], ["车辆 ID", formatCarid(item.carid)]]}));
   content.append(pair);
   if (!comparisons.length) {
     const empty = node("section", null, "compare-empty ui-panel");
@@ -619,10 +591,8 @@ function renderSaveComparison(item, controls, content) {
     ?? comparisons.find(other => other.card.target_name === controls.oldDirectory);
   if (preferred) picker.value = preferred.card.target_name;
 
-  const details = node("div");
-  const score = node("div", null, "comparison-score save-score");
+  const score = node("div", null, "save-score");
   pair.before(score);
-  content.append(details);
   const sourceControl = node("div", null, "compare-picker");
   const pickerLabel = node("label", `存档对照（${comparisons.length} 份）`, "subtle");
   pickerLabel.htmlFor = picker.id;
@@ -664,7 +634,7 @@ function renderSaveComparison(item, controls, content) {
       tools: [sourceControl, mark], actions: markArea.childElementCount ? [markArea] : []});
     if (pair.children.length === 2) pair.lastElementChild.replaceWith(savedCard);
     else pair.append(savedCard);
-    details.replaceChildren(comparisonDetails(selected, item.card, score));
+    score.replaceChildren(comparisonScore(selected, item.card));
   }
   picker.addEventListener("change", () => {
     state.comparison = picker.value;
@@ -693,11 +663,11 @@ function renderSaveCandidate(item, content, actions) {
   }
   if (item.save_conflict) {
     content.append(reviewWarning("存档目标目录冲突", node("p", "存档已有同名目录，无法加入待导入。"),
-      node("code", state.report.save_path + "\\" + item.save_conflict)));
+      node("span", state.report.save_path + "\\" + item.save_conflict, "review-warning-path")));
   }
   if (item.batch_conflicts.length) {
-    content.append(reviewWarning("批次目标目录冲突", node("p", "请返回同批审核，为同名目录保留一份涂装。"),
-      node("code", item.target_name), errorDetails("冲突候选", item.batch_conflicts.join("、"))));
+    content.append(reviewWarning("批次目标目录冲突", node("p", "请返回同批审核处理。同名涂装最多保留一份。"),
+      node("span", item.target_name, "review-warning-path"), errorDetails("冲突候选", item.batch_conflicts.join("、"))));
   }
   if (item.status === "invalid_stage") {
     const warning = reviewWarning(labels[item.status], node("p", "暂存文件缺失或已变化，无法加入待导入。"));
@@ -733,28 +703,25 @@ function renderSaveCandidate(item, content, actions) {
   actions.append(controls.summary, decisions);
   if (item.card) renderSaveComparison(item, controls, content);
   else {
-    const details = node("details", null, "path-disclosure");
-    details.append(node("summary", "技术详情"), detailFields([["候选编号", item.id],
-      ["目标目录", item.target_name], ["来源", sourcesFor(item)], ["暂存副本", deleteButton(item)]]));
-    content.append(details);
+    content.append(detailsButton("技术详情", candidateName(item), "details-candidate", () => ({
+      fields: [["候选编号", item.id], ["目标目录", item.target_name], ["来源", sourcesFor(item)]], removable: item,
+    })));
   }
 }
 
-function renderSave(focus = document.activeElement, previousId = state.id) {
-  hideHoverPreview();
+function renderSave(focus = document.activeElement, previousId = state.id, advance = false) {
   const listScroll = candidateList.scrollTop;
   const previousContent = workspace.querySelector(".save-detail");
   const detailScroll = previousContent?.scrollTop ?? 0;
-  const openDetails = openReviewDetails(previousContent);
   const focusKey = review.contains(focus) && focus !== candidateSearch ? focus.dataset.reviewFocus : null;
-  const items = renderList();
+  const items = renderList(advance);
   const index = items.findIndex(item => item.id === state.id);
   const content = node("div", null, "save-detail");
   const actionBar = node("div", null, "review-decision-bar");
   if (index < 0) {
     const hasCandidates = state.report.candidates.length > 0;
     const empty = node("div", null, "ui-empty save-empty");
-    empty.append(node("h2", hasCandidates ? "无匹配涂装" : "暂无候选涂装"));
+    empty.append(node("h2", emptyCandidateText()));
     if (hasCandidates) empty.append(button("清除筛选", () => {
       candidateSearch.value = "";
       state.filter = "all";
@@ -780,12 +747,7 @@ function renderSave(focus = document.activeElement, previousId = state.id) {
   if (state.report.game_locations) content.append(renderGameLocations(state.report.game_locations));
   workspace.replaceChildren(content);
   if (actionBar.childElementCount) workspace.append(actionBar);
-  if (previousId === state.id) {
-    for (const summary of content.querySelectorAll("details > summary[data-review-focus]")) {
-      if (openDetails.has(summary.dataset.reviewFocus)) summary.parentNode.open = true;
-    }
-    content.scrollTop = detailScroll;
-  }
+  if (previousId === state.id) content.scrollTop = detailScroll;
   candidateList.scrollTop = listScroll;
 
   const selected = candidateList.querySelector('[aria-current="true"]');
@@ -796,11 +758,6 @@ function renderSave(focus = document.activeElement, previousId = state.id) {
     if (row.top < list.top) candidateList.scrollTop += row.top - list.top - 4;
     else if (row.bottom > list.bottom) candidateList.scrollTop += row.bottom - list.bottom + 4;
   }
-}
-
-function openReviewDetails(content) {
-  return new Set(Array.from(content?.querySelectorAll("details[open] > summary[data-review-focus]") || [],
-    summary => summary.dataset.reviewFocus));
 }
 
 function restoreReviewFocus(scope, key, fallback) {
@@ -971,24 +928,16 @@ function renderMetadata() {
     const {card, author_edit: edit} = item;
     const entry = node("article", null, "card ui-panel metadata-card no-margin");
     const media = node("div", null, "review-media");
-    media.append(imageFor(card, {preview: true}));
+    media.append(imageFor(card));
     const body = node("div", null, "card-body");
     const authorStatus = node("span", "作者已修改", "ui-badge");
     authorStatus.dataset.tone = "active";
     const title = node("div", null, "metadata-card-head");
     title.append(node("h3", candidateName(item)));
     if (edit) title.append(authorStatus);
-    body.append(title, detailFields([["车型", preview.car_name || candidateModel(item)], ["作者", authorValue(card.author)]]));
-    const technical = node("details", null, "path-disclosure");
-    technical.append(node("summary", "技术详情"), detailFields([
-      ["来源", sourcesFor(item)],
-      ["目录", item.target_name],
-      ["目录车辆 ID", formatCarid(preview.directory_carid)],
-      ["header 车辆 ID", formatCarid(preview.header_carid)],
-      ["header 身份字段", identityValue(card.header_author_identity)],
-      ["C_livery 身份字段", identityValue(card.body_author_identity)],
-      ["核对结果", authorCheckResult(card, preview)],
-    ]));
+    const fields = detailFields([["车型", preview.car_name || candidateModel(item)], ["作者", authorValue(card.author)]]);
+    fields.className = "metadata-fields";
+    body.append(title, fields);
     const warnings = [];
     if (card.metadata_error) warnings.push(card.metadata_error);
     if (preview.header_carid == null && !card.metadata_error) warnings.push("header 未包含车型编号。");
@@ -1000,15 +949,23 @@ function renderMetadata() {
         && card.header_author_identity !== card.body_author_identity) {
       warnings.push("header 与 C_livery 的作者身份字段不同。");
     }
-    if (warnings.length) body.append(errorDetails("元数据需核对", warnings.join("\n")));
-    if (card.author == null || isBlankAuthor(card.author) || preview.author_identity_differs) {
-      body.append(node("p", authorCheckResult(card, preview), "subtle danger"));
-    }
-    if (edit) {
-      const diff = node("div", null, "author-diff");
-      diff.append(authorSnapshot("修改前", edit.before), authorSnapshot("修改后", edit.after));
-      technical.append(diff);
-    }
+    const authorIssue = card.author == null || isBlankAuthor(card.author) || preview.author_identity_differs;
+    const authorCheck = authorCheckResult(card, preview);
+    if (authorIssue) warnings.push(authorCheck);
+    const technical = detailsButton("技术详情", candidateName(item), "metadata-details-" + item.id, () => {
+      const fields = [["车型", preview.car_name || candidateModel(item)], ["作者", authorValue(card.author)],
+        ["来源", sourcesFor(item)], ["目录", item.target_name], ["目录车辆 ID", formatCarid(preview.directory_carid)],
+        ["header 车辆 ID", formatCarid(preview.header_carid)], ["header 身份字段", identityValue(card.header_author_identity)],
+        ["C_livery 身份字段", identityValue(card.body_author_identity)]];
+      if (!authorIssue) fields.push(["核对结果", authorCheck]);
+      const extra = [];
+      if (edit) {
+        const diff = node("div", null, "author-diff");
+        diff.append(authorSnapshot("修改前", edit.before), authorSnapshot("修改后", edit.after));
+        extra.push(diff);
+      }
+      return {fields, issues: warnings, extra};
+    }, Boolean(warnings.length));
     const actions = node("div", null, "ui-action-row metadata-actions");
     const modify = button("修改作者", () => showAuthorDialog(item), "tonal ui-action compact",
       state.busy || Boolean(card.metadata_error) || card.body_author_identity == null);
@@ -1090,7 +1047,7 @@ function renderGameLocations(locations) {
         ? node("time", item.game_date.replaceAll("-", "/"), "location-date")
         : node("p", "日期未知", "location-date subtle");
       if (item.game_date) date.dateTime = item.game_date;
-      preview.append(title, author, imageFor(item, {preview: true}), date);
+      preview.append(title, author, imageFor(item), date);
       const body = node("div", null, "card-body");
       const {position} = item;
       const label = position
@@ -1436,8 +1393,7 @@ function showRestorePreview(preview) {
   restoreDialog.showModal();
 }
 
-function render(focus) {
-  hideHoverPreview();
+function render(focus, advance) {
   if (!state.report) return;
   const {phase} = state.report;
   const isBatch = phase === "batch";
@@ -1496,7 +1452,7 @@ function render(focus) {
   if (isBatch) renderBatch(focus);
   else if (isMetadata) renderMetadata();
   else if (isImport) renderImport();
-  else renderSave(focus);
+  else renderSave(focus, state.id, advance);
 }
 
 const historyView = new URLSearchParams(location.search).get("history") === "1";
@@ -1524,6 +1480,7 @@ async function requestReview(choice) {
   if (locating) document.querySelector("#location-status")?.replaceChildren("正在准备定位…");
   let failure;
   let presentDialog;
+  let advance = false;
   try {
     const options = choice && !comparing ? {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(choice),
@@ -1555,16 +1512,11 @@ async function requestReview(choice) {
       state.selection = [];
       if (batchDialog.open) batchDialog.close();
     }
+    if (report.phase === "save" && previousPhase !== "save") state.filter = "review";
     state.oldDraft = null;
     state.report = report;
-    let showCurrent = false;
-    if (report.phase === "save" && choice?.candidate_id === state.id) {
-      const current = report.candidates.find(item => item.id === state.id);
-      if (current && !filters.find(([key]) => key === state.filter)[2](current)) {
-        state.filter = "all";
-        showCurrent = true;
-      }
-    }
+    advance = previousPhase === "save" && report.phase === "save" && state.filter === "review"
+      && choice?.candidate_id === state.id && ["approve", "skip", "remove"].includes(choice?.action);
     if (report.import_notice) {
       if (report.import_notice.error) {
         notice.append(node("strong", "操作未完成"), errorDetails("查看失败详情", report.import_notice.text));
@@ -1575,6 +1527,8 @@ async function requestReview(choice) {
       presentDialog = () => showRestorePreview(report.restore_preview);
     } else if (choice) {
       const messages = {
+        approve: "已加入待导入。",
+        skip: "已设为不导入。",
         reset: "审核决定已重置。",
         complete_batch: "",
         reopen_batch: "",
@@ -1586,7 +1540,6 @@ async function requestReview(choice) {
         restore_author: "暂存 header 和 C_livery 已恢复为原始内容。",
       };
       notice.textContent = messages[choice.action] ?? "审核决定已保存。";
-      if (showCurrent) notice.append(" 已切换到全部候选，继续显示这份涂装。");
     }
   } catch (error) {
     if (locating) {
@@ -1601,7 +1554,7 @@ async function requestReview(choice) {
     workspace.setAttribute("aria-busy", "false");
     if (!state.report) workspace.replaceChildren(node("p", "请选择「刷新审核」重试。", "ui-empty"));
     const restoreFocus = document.activeElement === document.body || document.activeElement === focus;
-    render(restoreFocus ? focus : document.activeElement);
+    render(restoreFocus ? focus : document.activeElement, advance);
     if (restoreFocus) {
       const heading = workspace.querySelector("h2");
       if (heading) heading.tabIndex = -1;
