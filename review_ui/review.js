@@ -52,9 +52,11 @@ const detailsDialog = document.querySelector("#livery-details");
 const detailsTitle = document.querySelector("#livery-details-title");
 const detailsBody = detailsDialog.querySelector(".livery-details-body");
 const detailsActions = detailsDialog.querySelector(".livery-details-actions");
+const hoverPreview = document.querySelector("#hover-preview");
 const fullPreview = document.querySelector("#full-preview");
 const fullPreviewTitle = document.querySelector("#full-preview-title");
 const fullImage = fullPreview.querySelector("img");
+let hoverTimer;
 const {withHelp, errorDetails} = MaterialUI;
 
 function node(tag, text, className) {
@@ -86,6 +88,38 @@ function sourcesFor(item) {
   return list;
 }
 
+function hideHoverPreview() {
+  clearTimeout(hoverTimer);
+  if (typeof hoverPreview.hidePopover === "function" && hoverPreview.matches(":popover-open")) hoverPreview.hidePopover();
+}
+
+function showHoverPreview(img) {
+  const trigger = img.parentElement;
+  if (!trigger?.isConnected || !trigger.matches(":hover") || !img.naturalWidth || fullPreview.open) return;
+  const rect = img.getBoundingClientRect();
+  const gap = 12;
+  const viewWidth = document.documentElement.clientWidth;
+  const viewHeight = document.documentElement.clientHeight;
+  const ratio = img.naturalWidth / img.naturalHeight;
+  const width = Math.min(640, viewWidth - 2 * gap, viewHeight * .7 * ratio);
+  const height = width / ratio;
+  let left = rect.right + gap;
+  let top = rect.top + (rect.height - height) / 2;
+  if (left + width > viewWidth - gap) {
+    left = rect.left - gap - width;
+    if (left < gap) {
+      left = rect.left + (rect.width - width) / 2;
+      top = viewHeight - rect.bottom >= rect.top ? rect.bottom + gap : rect.top - gap - height;
+    }
+  }
+  (trigger.closest("dialog[open]") || document.body).append(hoverPreview);
+  hoverPreview.style.width = width + "px";
+  hoverPreview.style.left = Math.max(gap, Math.min(left, viewWidth - width - gap)) + "px";
+  hoverPreview.style.top = Math.max(gap, Math.min(top, viewHeight - height - gap)) + "px";
+  hoverPreview.src = img.currentSrc;
+  hoverPreview.showPopover();
+}
+
 function imageFor(card) {
   const reason = card.file_errors?.["bigThumb.webp"];
   if (reason) return errorDetails("缩略图读取失败", reason);
@@ -96,6 +130,7 @@ function imageFor(card) {
   img.decoding = "async";
   img.loading = "lazy";
   const trigger = button("", () => {
+    hideHoverPreview();
     fullPreviewTitle.textContent = name;
     fullImage.alt = name + "的涂装大图";
     fullImage.src = img.currentSrc;
@@ -104,6 +139,14 @@ function imageFor(card) {
   }, "thumbnail-button", true);
   trigger.setAttribute("aria-label", `查看「${name}」的大图`);
   trigger.setAttribute("aria-haspopup", "dialog");
+  if (state.report.phase !== "save" && typeof hoverPreview.showPopover === "function") {
+    trigger.addEventListener("pointerenter", event => {
+      if (event.pointerType !== "mouse") return;
+      hideHoverPreview();
+      hoverTimer = setTimeout(() => showHoverPreview(img), 300);
+    });
+    trigger.addEventListener("pointerleave", hideHoverPreview);
+  }
   img.addEventListener("load", () => { trigger.disabled = false; }, {once: true});
   img.addEventListener("error", () => trigger.replaceWith(MaterialUI.thumbnailFailure(img.src, card.target_name + " / bigThumb.webp")), {once: true});
   trigger.append(img);
@@ -117,6 +160,15 @@ fullPreview.addEventListener("click", event => {
 });
 fullPreview.addEventListener("close", () => fullImage.removeAttribute("src"));
 detailsDialog.querySelector("button").addEventListener("click", () => detailsDialog.close());
+for (const event of ["scroll", "resize"]) {
+  window.addEventListener(event, () => {
+    if (hoverPreview.isConnected) hoverPreview.hidePopover?.();
+  }, true);
+}
+window.addEventListener("blur", hideHoverPreview);
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") hideHoverPreview();
+});
 
 function identityValue(identity) {
   return identity == null ? "无法读取" : node("code", identity, "identity-value");
@@ -473,6 +525,7 @@ function galleryGrid(ids, candidates) {
 }
 
 function renderBatch(focus = document.activeElement, returnFocus) {
+  hideHoverPreview();
   const {candidates: items, batch_conflicts: conflicts, batch_groups: sections} = state.report;
   const candidates = new Map(items.map(item => [item.id, item]));
   state.selection = state.selection.filter(id => candidates.get(id)?.comparisons.length);
@@ -1131,6 +1184,7 @@ async function refreshLocations(manual = false) {
   } finally {
     locationsLoading = false;
   }
+  hideHoverPreview();
   document.querySelector(".game-locations")?.replaceWith(renderGameLocations(report.game_locations));
 }
 
@@ -1396,6 +1450,7 @@ function showRestorePreview(preview) {
 }
 
 function render(focus, advance) {
+  hideHoverPreview();
   if (!state.report) return;
   const {phase} = state.report;
   const isBatch = phase === "batch";

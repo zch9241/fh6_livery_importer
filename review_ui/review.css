@@ -309,6 +309,20 @@ article.card.ui-panel { box-shadow: none; }
 .card button.thumbnail-button:focus-visible { outline-offset: -3px; }
 .card .thumbnail-button::before { display: none; }
 .card .thumbnail-button img { display: block; height: auto; border-radius: 0; }
+#hover-preview {
+  display: none;
+  position: fixed;
+  inset: auto;
+  height: auto;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  pointer-events: none;
+  background: var(--surface-container-high);
+  border-radius: var(--ui-radius-field);
+  box-shadow: 0 .3rem 1.4rem rgb(0 0 0 / .4);
+}
+#hover-preview:popover-open { display: block; }
 body #full-preview.ui-dialog {
   --preview-height: calc(100dvh - var(--ui-space-6) - var(--ui-header-height));
   --ui-dialog-width: max(18rem, calc(var(--preview-height) * var(--image-ratio, 1.7778)));
