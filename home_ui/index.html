@@ -5,65 +5,99 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FH6 涂装导入器</title>
   <link id="beer-styles" rel="stylesheet" href="material/beer-5.0.3.min.css">
+  <link rel="stylesheet" href="material/tokens.css">
   <link rel="stylesheet" href="material/theme.css">
+  <link rel="stylesheet" href="material/components.css">
+  <link rel="stylesheet" href="material/layout.css">
   <link rel="stylesheet" href="home.css">
   <script src="material/ui.js" defer></script>
   <script src="appearance.js" defer></script>
   <script src="home.js" defer></script>
   <script src="tools.js" defer></script>
 </head>
-<body>
-  <main>
-    <header>
-      <h1>FH6 涂装导入器</h1>
-      <button id="home" type="button" data-tooltip="返回首页" hidden>返回首页</button>
-    </header>
-    <div id="warning" class="notice" role="status" hidden></div>
-    <div id="load-error" class="message-error" role="alert" hidden></div>
+<body class="home-page ui-workbench">
+  <header class="ui-topbar">
+    <div class="ui-brand"><span class="ui-icon" aria-hidden="true">directions_car</span>FH6 涂装导入器</div>
+  </header>
+  <nav id="workbench-nav" class="ui-sidebar no-margin" aria-label="工作台">
+    <button id="home" class="ui-nav-item" type="button" aria-current="page">
+      <span class="ui-icon" aria-hidden="true">space_dashboard</span>概览
+    </button>
+    <button class="ui-nav-item" type="button" data-page="full" disabled>
+      <span class="ui-icon" aria-hidden="true">create_new_folder</span>导入批次
+    </button>
+    <button class="ui-nav-item" type="button" data-page="continue" disabled>
+      <span class="ui-icon" aria-hidden="true">history</span>批次记录
+    </button>
+    <button class="ui-nav-item" type="button" data-page="tools" disabled>
+      <span class="ui-icon" aria-hidden="true">build</span>辅助工具
+    </button>
+    <button class="ui-nav-item" type="button" data-page="settings" disabled>
+      <span class="ui-icon" aria-hidden="true">settings</span>设置
+    </button>
+  </nav>
+  <main class="ui-content">
+    <div id="warning" class="ui-notice" role="status" hidden></div>
+    <div id="load-error-panel" class="ui-notice message-error" hidden>
+      <div id="load-error" role="alert" hidden></div>
+      <button id="retry-home" type="button" class="border ui-action">重新加载</button>
+    </div>
     <div id="storage-warning" role="status" hidden></div>
-    <section id="landing" aria-label="首页">
-      <div class="choices">
-        <button type="button" class="primary" data-page="full"
-                data-tooltip="全量备份存档、解包和查重，完成后进入审核">
-          <strong>新建导入批次</strong>
-        </button>
-        <button type="button" class="tonal" data-page="continue"
-                data-tooltip="重新审核已有批次，或查看已导入涂装的位置和恢复选项">
-          <strong>继续已有批次</strong>
-        </button>
+    <section id="landing" class="home-view no-margin" aria-labelledby="landing-title">
+      <h1 id="landing-title" class="ui-page-title" tabindex="-1">概览</h1>
+      <div class="entry-grid">
+        <article class="ui-panel entry-panel entry-primary no-margin">
+          <span class="ui-icon entry-icon" aria-hidden="true">create_new_folder</span>
+          <div class="entry-copy">
+            <h2>新建导入批次</h2>
+            <p>全量备份存档、解包和查重，然后进入审核。</p>
+          </div>
+          <button type="button" class="primary ui-action" data-page="full" disabled>新建批次<span class="ui-icon" aria-hidden="true">arrow_forward</span></button>
+        </article>
+        <article class="ui-panel entry-panel no-margin">
+          <span class="ui-icon entry-icon" aria-hidden="true">folder_open</span>
+          <div class="entry-copy">
+            <h2>继续已有批次</h2>
+            <p>打开批次记录或选择清单，继续之前的操作。</p>
+          </div>
+          <button type="button" class="tonal ui-action" data-page="continue" disabled>打开批次记录</button>
+        </article>
       </div>
-      <div class="actions">
-        <button type="button" data-page="tools" data-tooltip="辅助工具">工具</button>
-        <button type="button" data-page="settings" data-tooltip="调整程序的高级设置">高级设置</button>
+      <div class="recent-section" aria-labelledby="overview-recent-title">
+        <div class="section-heading">
+          <h2 id="overview-recent-title">最近批次</h2>
+          <button type="button" class="ui-action" data-page="continue" disabled>查看全部</button>
+        </div>
+        <p class="muted" id="recent-status" role="status"></p>
+        <ul id="overview-recent" class="recent ui-panel" aria-labelledby="overview-recent-title" hidden></ul>
       </div>
     </section>
-    <section id="tools" aria-labelledby="tools-title" hidden>
-      <h2 id="tools-title" tabindex="-1">工具</h2>
-      <div class="choices">
-        <a class="button tonal" href="navigator.html"><strong>涂装定位器</strong></a>
-        <button type="button" class="tonal" data-page="unpack"
-                data-tooltip="从下载目录提取涂装并生成批次清单">
-          <strong>仅解包</strong>
-        </button>
-        <button type="button" class="tonal" data-page="dedupe"
-                data-tooltip="提取涂装并与所选存档进行只读比较">
-          <strong>解包并查重</strong>
-        </button>
-        <button type="button" class="tonal" data-page="author"
-                data-tooltip="查看存档涂装元数据，修改或撤销单条涂装的作者">
-          <strong>修改存档涂装作者</strong>
-        </button>
-        <button type="button" class="tonal" data-page="cache"
-                data-tooltip="按完整快照或整个批次清理备份和暂存">
-          <strong>清理备份与暂存</strong>
-        </button>
+    <section id="tools" class="home-view no-margin" aria-labelledby="tools-title" hidden>
+      <h1 id="tools-title" class="ui-page-title" tabindex="-1">辅助工具</h1>
+      <div class="tool-grid">
+        <div class="ui-panel home-panel">
+          <h2>涂装处理</h2>
+          <div class="tool-links">
+            <a class="button ui-action" href="navigator.html"><span class="ui-icon" aria-hidden="true">my_location</span>涂装定位器</a>
+            <button type="button" class="ui-action" data-page="unpack"><span class="ui-icon" aria-hidden="true">unarchive</span>仅解包</button>
+            <button type="button" class="ui-action" data-page="dedupe"><span class="ui-icon" aria-hidden="true">content_copy</span>解包并查重</button>
+          </div>
+        </div>
+        <div class="ui-panel home-panel">
+          <h2>存档维护</h2>
+          <div class="tool-links">
+            <button type="button" class="ui-action" data-page="author"><span class="ui-icon" aria-hidden="true">person</span>修改存档涂装作者</button>
+            <button type="button" class="ui-action" data-page="cache"><span class="ui-icon" aria-hidden="true">delete_sweep</span>清理备份与暂存</button>
+          </div>
+        </div>
       </div>
     </section>
     <section id="author" aria-labelledby="author-title" hidden>
       <h2 id="author-title" tabindex="-1">修改存档涂装作者</h2>
       <form id="author-form">
         <div id="author-save-control"></div>
-        <button type="submit" class="border" data-tooltip="首次读取所选存档时创建并校验全量备份">读取存档</button>
+        <p id="author-backup-note" class="muted">首次读取所选存档时会创建并校验全量备份。</p>
+        <button type="submit" class="border" aria-describedby="author-backup-note">读取存档</button>
       </form>
       <div class="job-progress">
         <progress id="author-progress" class="circle tool-progress" aria-label="作者操作进度" hidden></progress>
@@ -96,8 +130,8 @@
         <p id="author-count" class="muted" role="status"></p>
         <ul id="author-rows" class="tool-list"></ul>
         <div id="author-pages" class="actions" hidden>
-          <button id="author-prev" type="button" class="border" data-tooltip="显示上一页涂装">上一页</button>
-          <button id="author-next" type="button" class="border" data-tooltip="显示下一页涂装">下一页</button>
+          <button id="author-prev" type="button" class="border">上一页</button>
+          <button id="author-next" type="button" class="border">下一页</button>
         </div>
       </div>
     </section>
@@ -108,54 +142,75 @@
       <div id="cache-results"></div>
       <div id="cache-groups"></div>
     </section>
-    <section id="continue" aria-labelledby="continue-title" hidden>
-      <h2 id="continue-title" tabindex="-1">继续已有批次</h2>
-      <form id="manifest-form">
-        <div id="manifest-field"></div>
-        <button type="submit" class="border" data-tooltip="核对清单、暂存文件和查重状态">检查批次</button>
-      </form>
-      <div id="manifest-error" class="message-error" role="alert" hidden></div>
-      <div id="inspection" class="inset" hidden></div>
-      <h3>最近批次</h3>
-      <ul id="recent" class="recent"></ul>
-    </section>
-    <section id="batch" aria-labelledby="batch-title" hidden>
-      <h2 id="batch-title" tabindex="-1"></h2>
-      <form id="batch-form">
-        <div id="batch-paths"></div>
-        <fieldset id="save-fields">
-          <legend>存档</legend>
-          <p id="save-detection" class="muted"></p>
-          <div id="detection-errors"></div>
-          <details id="checked" hidden>
-            <summary>检查过的位置</summary>
-            <ul></ul>
-          </details>
-          <div class="form-field" id="save-candidates" hidden>
-            <label for="detected-save">识别到的存档</label>
-            <div class="field border no-margin"><select id="detected-save"></select></div>
-          </div>
-          <div id="save-field"></div>
-          <label class="check"><input id="save-copy" type="checkbox"
-                                     data-tooltip="用于独立的 ContainersRoot 副本">使用存档副本</label>
-        </fieldset>
-        <div id="batch-error" class="message-error" role="alert" hidden></div>
-        <div class="actions">
-          <button id="preview-button" type="submit" class="border" data-tooltip="校验所选目录并查看影响范围">核对路径</button>
-          <button id="start" type="button" class="primary" data-tooltip="按已核对的目录开始批次任务" hidden>开始</button>
+    <section id="continue" class="home-view no-margin" aria-labelledby="continue-title" hidden>
+      <h1 id="continue-title" class="ui-page-title" tabindex="-1">批次记录</h1>
+      <div class="history-layout">
+        <div class="recent-section" aria-labelledby="recent-title">
+          <h2 id="recent-title">最近批次</h2>
+          <ul id="recent" class="recent ui-panel" aria-labelledby="recent-title"></ul>
         </div>
-      </form>
-      <div id="preview" class="inset" aria-live="polite" hidden></div>
+        <div class="ui-panel home-panel history-inspector">
+          <form id="manifest-form" aria-labelledby="manifest-title">
+            <h2 id="manifest-title">从清单打开</h2>
+            <div id="manifest-field"></div>
+            <button type="submit" class="border ui-action">核对批次</button>
+          </form>
+          <p id="inspection-status" class="muted" role="status" hidden></p>
+          <div id="manifest-error" class="ui-notice message-error" role="alert" tabindex="-1" hidden></div>
+          <div id="inspection" hidden>
+            <h3 id="inspection-title" tabindex="-1">批次详情</h3>
+            <div id="inspection-body"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="batch" class="home-view no-margin" aria-labelledby="batch-title" hidden>
+      <h1 id="batch-title" class="ui-page-title" tabindex="-1"></h1>
+      <div class="batch-layout">
+        <form id="batch-form" class="ui-panel home-panel" aria-labelledby="batch-path-title">
+          <h2 id="batch-path-title">批次路径</h2>
+          <p id="batch-path-note" class="muted" hidden></p>
+          <div id="batch-paths"></div>
+          <fieldset id="save-fields">
+            <legend>存档</legend>
+            <p id="save-detection" class="muted"></p>
+            <div id="detection-errors"></div>
+            <details id="checked" hidden>
+              <summary>检查过的位置</summary>
+              <ul></ul>
+            </details>
+            <div class="form-field" id="save-candidates" hidden>
+              <label for="detected-save">识别到的存档</label>
+              <div class="field border no-margin"><select id="detected-save"></select></div>
+            </div>
+            <div id="save-field"></div>
+            <label class="check"><input id="save-copy" type="checkbox"
+                                       data-tooltip="用于独立的 ContainersRoot 副本">使用存档副本</label>
+          </fieldset>
+          <div id="batch-error" class="ui-notice message-error" role="alert" hidden></div>
+          <button id="preview-button" type="submit" class="primary ui-action">核对路径</button>
+        </form>
+        <div class="ui-panel home-panel batch-summary" aria-labelledby="preview-title">
+          <h2 id="preview-title">核对结果</h2>
+          <div id="preview-status" class="ui-empty" role="status">
+            <progress id="preview-progress" class="circle" aria-label="核对路径" hidden></progress>
+            <span id="preview-status-icon" class="ui-icon" aria-hidden="true">fact_check</span>
+            <span id="preview-status-text">核对路径后显示处理范围。</span>
+          </div>
+          <div id="preview" aria-live="polite" hidden></div>
+          <button id="start" type="button" class="primary ui-action" hidden>开始</button>
+        </div>
+      </div>
     </section>
     <section id="settings" aria-labelledby="settings-title" hidden>
-      <h2 id="settings-title" tabindex="-1">高级设置</h2>
+      <h2 id="settings-title" tabindex="-1">设置</h2>
       <form id="settings-form">
         <fieldset class="settings-group">
           <legend>主题模式</legend>
           <div class="mode-list">
-            <label data-tooltip="随 Windows 的应用主题切换浅色与深色"><input type="radio" name="theme_mode" value="system" checked>跟随系统</label>
-            <label data-tooltip="始终使用浅色界面"><input type="radio" name="theme_mode" value="light">浅色</label>
-            <label data-tooltip="始终使用深色界面"><input type="radio" name="theme_mode" value="dark">深色</label>
+            <label><input type="radio" name="theme_mode" value="system" checked>跟随系统</label>
+            <label><input type="radio" name="theme_mode" value="light">浅色</label>
+            <label><input type="radio" name="theme_mode" value="dark">深色</label>
           </div>
         </fieldset>
         <fieldset class="settings-group">
@@ -177,7 +232,7 @@
         </template>
         <div id="settings-message" role="status" hidden></div>
         <div class="actions">
-          <button type="submit" class="primary" data-tooltip="校验并保存当前设置">保存设置</button>
+          <button type="submit" class="primary">保存设置</button>
           <button id="reload-settings" type="button" class="border" data-tooltip="重新读取已保存的本机设置">重新加载</button>
           <button id="reset-settings" type="button" class="border" data-tooltip="将本机设置恢复为默认值">恢复默认值</button>
         </div>
@@ -198,16 +253,16 @@
     <header>
       <h2 id="color-title">自定义颜色</h2>
       <button type="button" id="cancel-color" data-tooltip="关闭颜色面板，放弃本次调整。">取消</button>
-      <button type="button" id="confirm-color" class="primary" data-tooltip="选用这个颜色，随后可在高级设置中保存。">确定</button>
+      <button type="button" id="confirm-color" class="primary" data-tooltip="选用这个颜色，随后可在设置中保存。">确定</button>
     </header>
     <div class="color-sample"><span aria-hidden="true"></span><output id="color-hex" aria-label="所选颜色"></output></div>
     <div class="color-sliders">
-      <label for="color-hue" data-tooltip="调整颜色在色环上的位置。">色相 <span id="hue-value"></span></label>
-      <input type="range" id="color-hue" min="0" max="360" data-tooltip="调整颜色在色环上的位置。">
-      <label for="color-saturation" data-tooltip="调整颜色的鲜艳程度。">饱和度 <span id="saturation-value"></span></label>
-      <input type="range" id="color-saturation" min="0" max="100" data-tooltip="调整颜色的鲜艳程度。">
-      <label for="color-brightness" data-tooltip="调整颜色的明暗。">亮度 <span id="brightness-value"></span></label>
-      <input type="range" id="color-brightness" min="0" max="100" data-tooltip="调整颜色的明暗。">
+      <label for="color-hue">色相 <span id="hue-value"></span></label>
+      <input type="range" id="color-hue" min="0" max="360">
+      <label for="color-saturation">饱和度 <span id="saturation-value"></span></label>
+      <input type="range" id="color-saturation" min="0" max="100">
+      <label for="color-brightness">亮度 <span id="brightness-value"></span></label>
+      <input type="range" id="color-brightness" min="0" max="100">
     </div>
   </dialog>
 </body>

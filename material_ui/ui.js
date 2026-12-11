@@ -127,6 +127,12 @@ const MaterialUI = (() => {
     return result;
   }
 
+  function icon(name) {
+    const symbol = element("span", name, "ui-icon");
+    symbol.setAttribute("aria-hidden", "true");
+    return symbol;
+  }
+
   function authorTable(authors, selectAuthor) {
     const field = element("div", null, "field border small author-search-field");
     const search = element("input", null, "author-search");
@@ -245,5 +251,5 @@ const MaterialUI = (() => {
     return details;
   }
 
-  return {withHelp, authorTable, errorDetails, request, readJSON, thumbnailFailure, refreshAppearance};
+  return {icon, withHelp, authorTable, errorDetails, request, readJSON, thumbnailFailure, refreshAppearance};
 })();

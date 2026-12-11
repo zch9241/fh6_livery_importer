@@ -1,0 +1,81 @@
+.ui-icon {
+  display: inline-block;
+  flex: none;
+  font: 400 var(--ui-icon-size)/1 "Material Symbols Rounded";
+  font-feature-settings: "liga";
+  font-variation-settings: "FILL" 0, "wght" 400, "GRAD" 0, "opsz" 24;
+  font-synthesis: none;
+  white-space: nowrap;
+  letter-spacing: normal;
+  direction: ltr;
+}
+
+body :is(button, .button).ui-action {
+  --_size: var(--ui-control-height);
+  --_round: var(--ui-radius-field) !important;
+  margin: 0;
+  padding-inline: var(--ui-space-4);
+  font-size: var(--ui-text-body);
+  font-weight: 600;
+}
+
+:is(button, .button).ui-action.border { border-color: var(--outline); }
+
+.ui-panel {
+  min-inline-size: 0;
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--ui-radius-panel);
+  background-color: var(--surface-container);
+}
+
+.ui-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--ui-space-1);
+  padding: .2rem var(--ui-space-2);
+  border-radius: .375rem;
+  color: var(--on-surface-variant);
+  background-color: var(--surface-container-high);
+  font-size: var(--ui-text-caption);
+  line-height: 1.4;
+  font-weight: 600;
+}
+
+.ui-badge[data-tone="active"] {
+  color: var(--on-primary-container);
+  background-color: var(--primary-container);
+}
+.ui-badge[data-tone="success"] {
+  color: var(--on-success-container);
+  background-color: var(--success-container);
+}
+.ui-badge[data-tone="warning"] {
+  color: var(--on-warning-container);
+  background-color: var(--warning-container);
+}
+.ui-badge[data-tone="error"] {
+  color: var(--on-error-container);
+  background-color: var(--error-container);
+}
+
+.ui-notice {
+  padding: var(--ui-space-3) var(--ui-space-4);
+  border-radius: var(--ui-radius-field);
+  background-color: var(--surface-container-high);
+  color: var(--on-surface);
+  overflow-wrap: anywhere;
+}
+.ui-notice.message-error {
+  background-color: var(--error-container);
+  color: var(--on-error-container);
+}
+
+.ui-empty {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--ui-space-3);
+  padding: var(--ui-space-4);
+  color: var(--on-surface-variant);
+  font-size: var(--ui-text-body);
+}
+.ui-empty .ui-icon { margin-block-start: .1rem; }

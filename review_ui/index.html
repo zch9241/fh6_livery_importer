@@ -5,15 +5,24 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FH6 涂装审核</title>
   <link id="beer-styles" rel="stylesheet" href="material/beer-5.0.3.min.css">
+  <link rel="stylesheet" href="material/tokens.css">
   <link rel="stylesheet" href="material/theme.css">
+  <link rel="stylesheet" href="material/components.css">
+  <link rel="stylesheet" href="material/layout.css">
   <link rel="stylesheet" href="review.css">
   <script src="material/ui.js" defer></script>
   <script src="review.js" defer></script>
 </head>
 <body>
-  <header class="review-header">
-    <div>
-      <h1>FH6 涂装审核</h1>
+  <header class="ui-topbar review-header">
+    <div class="review-heading">
+      <div class="ui-brand">
+        <span class="ui-icon" aria-hidden="true">directions_car</span>
+        <div class="review-heading-line">
+          <span>FH6 涂装导入器</span>
+          <h1 class="no-margin">涂装审核</h1>
+        </div>
+      </div>
       <p id="batch"></p>
       <div id="notice" role="status" aria-live="polite"></div>
       <details id="save-path" class="path-disclosure" hidden>
@@ -22,14 +31,14 @@
       </details>
     </div>
     <div class="header-actions">
-      <a id="back-to-home" class="button" href="../../" hidden>返回首页</a>
-      <a id="back-to-review" class="button" href="./" hidden>返回审核</a>
+      <a id="back-to-home" class="button ui-action" href="../../" hidden>返回首页</a>
+      <a id="back-to-review" class="button ui-action" href="./" hidden>返回审核</a>
       <button id="back-to-batch" type="button" hidden>上一步（同批审核）</button>
       <button id="back-to-save" type="button" hidden>上一步（存档审核）</button>
       <button id="open-metadata" type="button" class="tonal" hidden>下一步（元数据预览）</button>
       <button id="back-to-metadata" type="button" hidden>上一步（元数据预览）</button>
       <button id="open-import" type="button" class="tonal" hidden>下一步（导入与恢复）</button>
-      <button id="refresh" type="button">刷新审核</button>
+      <button id="refresh" type="button" class="border ui-action">刷新审核</button>
     </div>
   </header>
   <details id="scan-summary" class="scan-summary" hidden>

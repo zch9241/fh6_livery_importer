@@ -296,21 +296,21 @@ function renderList() {
 }
 
 function deleteButton(item) {
-  const trigger = button("删除", () => showDeleteConfirmation(item), "danger", state.busy);
+  const trigger = button("删除暂存副本", () => showDeleteConfirmation(item), "danger", state.busy);
   trigger.setAttribute("aria-haspopup", "dialog");
-  return withHelp(trigger, "确认后删除这份涂装的暂存副本，保留下载原件。");
+  return trigger;
 }
 
 function showDeleteConfirmation(item) {
-  const title = node("h2", "删除涂装暂存副本");
+  const title = node("h2", "删除暂存副本？");
   title.id = "delete-dialog-title";
   const name = item.card?.name || item.target_name || item.id;
-  const description = node("p", `将从当前审核批次删除「${name}」的暂存副本。`);
+  const description = node("p", `将从当前批次删除「${name}」的暂存副本。下载原件会保留。`);
   description.id = "delete-dialog-description";
   const actions = node("div", null, "dialog-actions");
   const cancel = button("取消", () => deleteDialog.close());
   cancel.autofocus = true;
-  actions.append(cancel, button("确认删除", () => {
+  actions.append(cancel, button("删除暂存副本", () => {
     deleteDialog.close();
     requestReview({candidate_id: item.id, action: "remove"});
   }, "danger"));
@@ -376,21 +376,33 @@ function renderBatchDialog(candidates) {
 }
 
 function galleryCard(item, candidates) {
-  const card = node("article", null, "card gallery-card no-margin");
+  const card = node("article", null, "card gallery-card ui-panel no-margin");
   const body = node("div", null, "card-body");
   const head = node("div", null, "gallery-card-head");
   const directory = item.card?.target_name || item.target_name;
   const name = item.card?.name || directory;
-  head.append(node("h4", name),
-    node("span", labels[item.status], item.batch_conflicts.length ? "subtle danger" : "subtle"));
+  const status = node("span", labels[item.status], "ui-badge");
+  if (item.batch_conflicts.length || item.reason) status.dataset.tone = "warning";
+  head.append(node("h4", name), status);
   body.append(head);
-  if (name !== directory) body.append(node("p", directory, "subtle"));
   const inactive = ["removed", "imported", "reverted"].includes(item.status);
-  if (item.card && !["imported", "reverted"].includes(item.status)) {
-    const author = item.card.author?.trim();
-    body.append(node("p", author || item.card.header_author_identity || item.card.body_author_identity
-      || "作者信息无法读取", "subtle"));
+  const model = item.car_name || `车辆 ID ${formatCarid(item.carid)}`;
+  const author = item.card && !["imported", "reverted"].includes(item.status) ? authorValue(item.card.author) : "—";
+  const fields = detailFields([["车型", model], ["作者", author]]);
+  fields.className = "gallery-card-fields no-margin";
+  body.append(fields);
+  const technical = node("details", null, "path-disclosure");
+  const technicalFields = [
+    ["涂装名称", name], ["车型", model], ["作者", typeof author === "string" ? author : author.cloneNode(true)],
+    ["目录", directory],
+  ];
+  if (item.car_name) technicalFields.push(["车辆 ID", formatCarid(item.carid)]);
+  if (item.card && !inactive) {
+    technicalFields.push(["header 身份字段", identityValue(item.card.header_author_identity)],
+      ["C_livery 身份字段", identityValue(item.card.body_author_identity)]);
   }
+  technical.append(node("summary", "技术详情"), detailFields(technicalFields));
+  body.append(technical);
   body.append(sourcesFor(item));
   if (item.reason) body.append(errorDetails(labels[item.status], item.reason));
   if (!inactive) {
@@ -399,19 +411,28 @@ function galleryCard(item, candidates) {
     const compare = button("对照", () => {
       state.selection = state.selection.includes(item.id)
         ? state.selection.filter(id => id !== item.id) : [...state.selection.slice(-1), item.id];
-      renderBatch();
+      renderBatch(item.id);
     }, null, state.busy || !item.comparisons.length || Boolean(first && first.carid !== item.carid));
+    compare.dataset.compareCandidate = item.id;
     compare.setAttribute("aria-pressed", String(state.selection.includes(item.id)));
     actions.append(withHelp(compare, "选择同一车型的两张卡片，进行详细比较。"),
       exclusionButton(item), deleteButton(item));
     body.append(actions);
   }
-  card.append(item.card && !inactive
-    ? imageFor(item.card, {preview: true}) : node("div", labels[item.status], "image-placeholder"), body);
+  const media = node("div", null, "gallery-media");
+  media.append(item.card && !inactive
+    ? imageFor(item.card, {preview: true}) : node("div", "无缩略图", "image-placeholder"));
+  card.append(media, body);
   return card;
 }
 
-function renderBatch() {
+function galleryGrid(ids, candidates) {
+  const grid = node("div", null, "gallery-grid");
+  for (const id of ids) grid.append(galleryCard(candidates.get(id), candidates));
+  return grid;
+}
+
+function renderBatch(focusCandidate) {
   hideHoverPreview();
   const {candidates: items, batch_conflicts: conflicts, batch_groups: sections} = state.report;
   const candidates = new Map(items.map(item => [item.id, item]));
@@ -419,43 +440,52 @@ function renderBatch() {
   workspace.replaceChildren();
   const heading = node("div", null, "workspace-head batch-heading");
   const title = node("div");
-  title.append(node("h2", "同批审核"), node("p", "保留 " + items.filter(item => item.status === "retained").length
-    + " 份 / 同名冲突 " + conflicts.length + " 组", "subtle"));
+  const stats = node("div", null, "batch-stats");
+  const conflictStatus = node("span", `同名冲突 ${conflicts.length} 组`, "ui-badge");
+  if (conflicts.length) conflictStatus.dataset.tone = "warning";
+  stats.append(node("span", `保留 ${items.filter(item => item.status === "retained").length} 份`, "ui-badge"), conflictStatus);
+  title.append(node("h2", "同批审核"), stats);
   const actions = node("div", null, "actions batch-actions");
   if (state.selection.length === 1) {
     actions.append(node("p", "已选候选 " + state.selection[0] + "，请选择另一份同车涂装。", "subtle"),
       button("取消选择", () => { state.selection = []; renderBatch(); }, null, state.busy));
   }
-  actions.append(withHelp(button("下一步（存档审核）", () => requestReview({action: "complete_batch"}),
-    "primary", state.busy || conflicts.length > 0),
-  "保留当前候选，进入存档审核"));
+  actions.append(button("进入存档审核", () => requestReview({action: "complete_batch"}),
+    "primary ui-action", state.busy || conflicts.length > 0));
   heading.append(title, actions);
   workspace.append(heading);
 
   if (!items.length) workspace.append(node("p", "本批没有候选涂装", "empty"));
+  const otherIds = [];
   for (const section of sections) {
-    const area = node("section", null, "gallery-section");
-    area.append(node("h3", "车型 " + section.carid));
+    otherIds.push(...section.other);
     const groups = [
       ...section.conflicts.map(ids => [
         ids.some(id => candidates.get(id).batch_conflicts.length) ? "同名冲突（最多保留一份）" : "同名目录",
         ids,
       ]),
       ...section.similar.map(ids => ["相似度 ≥ " + state.report.similarity_threshold + "%", ids]),
-      ["其他候选", section.other],
     ];
+    if (!groups.length) continue;
+    const area = node("section", null, "gallery-section");
+    const carName = candidates.get(groups[0][1][0]).car_name;
+    area.append(node("h3", carName || "车型 " + section.carid));
     for (const [label, ids] of groups) {
-      if (!ids.length) continue;
       const group = node("div", null, "gallery-group");
-      group.append(node("p", label, "subtle"));
-      const grid = node("div", null, "gallery-grid");
-      for (const id of ids) grid.append(galleryCard(candidates.get(id), candidates));
-      group.append(grid);
+      group.append(node("p", label, "subtle"), galleryGrid(ids, candidates));
       area.append(group);
     }
     workspace.append(area);
   }
+  if (otherIds.length) {
+    const area = node("section", null, "gallery-section");
+    area.append(node("h3", "其他候选"), galleryGrid(otherIds, candidates));
+    workspace.append(area);
+  }
   renderBatchDialog(candidates);
+  if (focusCandidate && !batchDialog.open) {
+    workspace.querySelector(`[data-compare-candidate="${CSS.escape(focusCandidate)}"]`)?.focus();
+  }
 }
 
 function renderSaveComparison(item, controls) {
@@ -1286,8 +1316,9 @@ openMetadata.addEventListener("click", () => requestReview({action: "open_metada
 backToMetadata.addEventListener("click", () => requestReview({action: "reopen_metadata"}));
 openImport.addEventListener("click", () => requestReview({action: "open_import"}));
 batchDialog.addEventListener("close", () => {
+  const previous = state.selection.at(-1);
   batchDialog.replaceChildren();
   state.selection = [];
-  if (state.report?.phase === "batch") renderBatch();
+  if (state.report?.phase === "batch") renderBatch(previous);
 });
 requestReview();
