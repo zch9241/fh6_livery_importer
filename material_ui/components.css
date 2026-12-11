@@ -114,3 +114,22 @@ body button.ui-action.border[aria-pressed="true"] {
   font-size: var(--ui-text-body);
 }
 .ui-empty .ui-icon { margin-block-start: .1rem; }
+
+body dialog.ui-dialog {
+  inline-size: min(var(--ui-dialog-width, 38rem), calc(100% - var(--ui-space-6)));
+  min-inline-size: 0;
+  max-inline-size: none;
+  max-block-size: calc(100% - var(--ui-space-6));
+  inset: 0;
+  margin: auto;
+  padding: var(--ui-space-4);
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--ui-radius-dialog);
+  background: var(--surface-container);
+  color: var(--on-surface);
+}
+body dialog.ui-dialog[open] { transform: none; }
+body dialog.ui-dialog:not([open]) { display: none; }
+body dialog.ui-dialog::backdrop { background: rgb(0 0 0 / .42); }
+
+.ui-dialog-actions { justify-content: end; margin-block-start: var(--ui-space-4); }

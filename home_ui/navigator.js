@@ -21,7 +21,7 @@ function node(tag, content, classes) {
 }
 
 function icon(name) {
-  const glyph = node("i", name, "ic");
+  const glyph = node("span", name, "ui-icon");
   glyph.setAttribute("aria-hidden", "true");
   return glyph;
 }
@@ -35,14 +35,19 @@ async function request(action, values = {}, route = "api/navigator") {
   return MaterialUI.readJSON(response);
 }
 
-function notice(message = "") {
-  byId("notice").textContent = message;
+function notice(message = "", tone, ...details) {
+  const element = byId("notice");
+  if (tone) element.dataset.tone = tone;
+  else delete element.dataset.tone;
+  element.replaceChildren();
+  if (message) element.append(node("strong", message));
+  element.append(...details);
 }
 
 function applyStatus(status) {
-  byId("status").classList.toggle("clear", status.writable);
+  byId("status").dataset.tone = status.writable ? "success" : "warning";
   byId("status-icon").textContent = status.writable ? "check_circle" : "lock";
-  byId("status-title").textContent = status.writable ? "存档写入条件已满足" : "存档只读";
+  byId("status-title").textContent = status.writable ? "存档可写" : "存档只读";
   byId("reason").textContent = status.reason;
   byId("dialog-reason").textContent = status.reason;
 }
@@ -58,7 +63,7 @@ function updateControls() {
   const navigating = Boolean(session) && !capture;
   byId("confirm").disabled = unavailable || !navigating || !waitingEnd || Boolean(routeProblem);
   byId("reset").disabled = busy || capture || (!origin && !navigating) || (navigating && (unavailable || Boolean(routeProblem)));
-  byId("reset").dataset.help = navigating ? "从起点重新计数并保留目标，也可按 F2。" : "清除已选起点，重新设置导航。";
+  byId("reset").dataset.tooltip = navigating ? "从起点重新计数并保留目标。" : "清除已选起点，重新设置导航。";
   byId("stop").disabled = busy || !navigating;
   byId("direction").disabled = unavailable || !selected || capture || Boolean(calibration?.direction || calibration?.error);
   byId("wheel").disabled = unavailable || !selected || capture || !calibration?.direction || calibration.ready;
@@ -70,11 +75,21 @@ function updateControls() {
 
 function drawCalibration() {
   const {ready, direction, measurements, retry, samples, error} = view.calibration;
-  byId("calibration-status").textContent = error ? `校准记录不可读，可重置后重新校准。${error}` :
-    !direction ? "首次使用请先校准。选中游戏里当前列的涂装，点「开始定向」，切回游戏向下滚动。" :
-    retry ? "两次测量结果不同，请重新测量两次。" :
-    ready ? `校准已完成 · ${samples.at(-1).ratio} 列/格` :
-    `方向已确认 · 已测量 ${measurements}/2 次。选中游戏当前列，然后开始滚轮测量。`;
+  const status = byId("calibration-status");
+  if (error) {
+    status.replaceChildren(node("strong", "校准记录无法读取"), node("p", "重置校准后可重新测量。"),
+      MaterialUI.errorDetails("读取失败详情", error));
+  } else if (!direction) {
+    status.replaceChildren(node("strong", "等待定向"),
+      node("p", "选择游戏当前列的涂装，开始定向后切回游戏向下滚动。"));
+  } else if (retry) {
+    status.replaceChildren(node("strong", "两次测量结果不同"), node("p", "请重新测量两次。"));
+  } else if (ready) {
+    status.replaceChildren(node("strong", "校准完成"), node("span", `${samples.at(-1).ratio} 列/格`));
+  } else {
+    status.replaceChildren(node("strong", "方向已确认"), node("span", `已测量 ${measurements}/2 次`),
+      node("p", "选择游戏当前列，然后开始滚轮测量。"));
+  }
   byId("records-empty").hidden = samples.length > 0;
   byId("records-table").hidden = !samples.length;
   byId("measurements").replaceChildren(...samples.map(sample => {
@@ -88,12 +103,16 @@ function drawCalibration() {
 }
 
 function position(entry) {
-  return `第 ${entry.column} 列 · ${entry.row === 1 ? "上排" : "下排"}`;
+  return `第 ${entry.column} 列${entry.row === 1 ? "上排" : "下排"}`;
 }
 
-function readout(title, detail) {
+function readout(title, ...details) {
   if (byId("overlay-title").textContent !== title) byId("overlay-title").textContent = title;
-  if (byId("overlay-text").textContent !== detail) byId("overlay-text").textContent = detail;
+  const existing = byId("overlay-text");
+  if (existing.childElementCount !== details.length
+      || !details.every((detail, index) => detail === existing.children[index].textContent)) {
+    existing.replaceChildren(...details.map(detail => node("span", detail)));
+  }
 }
 
 function clearNavigation(message = "") {
@@ -101,7 +120,7 @@ function clearNavigation(message = "") {
   capture = waitingEnd = false;
   routeProblem = "";
   byId("route").textContent = message;
-  readout("等待选择起点", "从首列开始，或在左侧选中当前列的一份涂装。");
+  readout("等待选择起点", "从首列开始，或在列表中选中当前列的一份涂装。");
 }
 
 function hideHover() {
@@ -123,11 +142,16 @@ function imageFor(entry, classes) {
   const button = node("button", undefined, classes);
   button.setAttribute("aria-label", `查看 ${entry.name} 的大图`);
   button.setAttribute("aria-haspopup", "dialog");
-  button.dataset.help = "悬停预览，点击放大。查看图片会保留当前选择。";
   button.append(image);
   image.addEventListener("error", () => button.replaceWith(placeholder), {once: true});
   image.src = path;
-  const caption = [entry.author, entry.game_date?.replaceAll("-", "/"), position(entry)].filter(Boolean).join(" · ");
+  const caption = () => {
+    const facts = node("div", undefined, "caption-facts");
+    for (const value of [entry.author, entry.game_date?.replaceAll("-", "/"), position(entry)]) {
+      if (value) facts.append(node("span", value));
+    }
+    return facts;
+  };
   button.addEventListener("pointerenter", event => {
     if (event.pointerType !== "mouse") return;
     hideHover();
@@ -136,7 +160,9 @@ function imageFor(entry, classes) {
       const hover = byId("hover-image");
       const preview = image.cloneNode();
       preview.loading = "eager";
-      hover.replaceChildren(preview, node("p", [entry.name, caption].join(" · "), "image-caption"));
+      const description = node("div", undefined, "image-caption");
+      description.append(node("strong", entry.name), caption());
+      hover.replaceChildren(preview, description);
       hover.showPopover();
       const rect = button.getBoundingClientRect();
       const left = rect.right + 12 + hover.offsetWidth <= innerWidth ? rect.right + 12 : rect.left - 12 - hover.offsetWidth;
@@ -148,7 +174,7 @@ function imageFor(entry, classes) {
   button.addEventListener("click", () => {
     hideHover();
     byId("image-title").textContent = entry.name;
-    byId("image-caption").textContent = caption;
+    byId("image-caption").replaceChildren(caption());
     byId("full-image").src = path;
     byId("full-image").alt = entry.name;
     byId("image-dialog").showModal();
@@ -174,9 +200,9 @@ function drawNeighbours() {
   byId("place").hidden = !entry;
   byId("gallery-title").textContent = selected ? "所选涂装位置" : target ? "目标涂装附近" : "邻近涂装";
   byId("gallery-hint").textContent = selected || target ? "按游戏顺序排列，亮色边框标出当前查看的涂装。" :
-    "选中左侧结果，即可对照这份涂装周围的两排。";
+    "选择涂装后，可对照游戏中的两排位置。";
   if (!entry) {
-    gallery.append(node("p", "当前存档没有涂装。", "empty"));
+    gallery.append(node("p", "存档没有涂装", "ui-empty"));
     return;
   }
   byId("place").textContent = position(entry);
@@ -190,7 +216,7 @@ function drawNeighbours() {
       const heading = node("div");
       heading.append(node("strong", item.name), node("span", item.author, "author"));
       card.append(heading, imageFor(item, "cover"), node("time", item.game_date?.replaceAll("-", "/") || "日期未知"));
-      card.title = `${item.name} · ${position(item)}`;
+      card.title = `${item.name}\n${position(item)}`;
       stack.append(card);
     }
     gallery.append(stack);
@@ -235,30 +261,33 @@ function displayResults(list, detailed) {
     const button = node("button", undefined, "select-entry");
     button.dataset.key = key;
     button.setAttribute("aria-pressed", String(key === selected));
-    button.dataset.help = "选中这份涂装，可将其所在列设为起点，也可设为导航目标。";
     button.append(node("strong", entry.name), node("small", entry.author || "作者未填写"));
+    button.append(node("small", entry.car_name || `车辆 ID ${entry.car_id}`), node("small", position(entry)));
     if (detailed) {
-      const model = [entry.car_name, `车辆 ID ${entry.car_id}`].filter(Boolean).join(" · ");
-      button.append(node("small", model), node("small", position(entry)),
-        node("small", entry.game_date?.replaceAll("-", "/") || "日期未知"));
-    } else {
-      button.append(node("small", `${entry.car_name || entry.car_id} · ${position(entry)}`));
+      if (entry.car_name) button.append(node("small", `车辆 ID ${entry.car_id}`));
+      button.append(node("small", entry.game_date?.replaceAll("-", "/") || "日期未知"));
     }
     button.addEventListener("click", () => selectResult(key));
     row.append(imageFor(entry, "thumb"), button);
     fragment.append(row);
   }
-  if (!resultKeys.length) fragment.append(node("p", "没有符合条件的涂装。", "empty"));
+  if (!resultKeys.length) fragment.append(node("p", "无匹配涂装", "ui-empty"));
   list.replaceChildren(fragment);
 }
 
 function drawDetails() {
-  const summary = [byId("count").textContent];
+  const summary = byId("result-summary");
+  const conditions = node("dl");
   for (const suffix of ["", "2"]) {
     const query = byId("query" + suffix).value.trim();
-    if (query) summary.push(byId("field" + suffix).value + "「" + query + "」");
+    if (query) {
+      const pair = node("div");
+      pair.append(node("dt", byId("field" + suffix).value), node("dd", query));
+      conditions.append(pair);
+    }
   }
-  byId("result-summary").textContent = summary.join(" · ");
+  summary.replaceChildren(node("strong", byId("count").textContent));
+  if (conditions.childElementCount) summary.append(conditions);
   displayResults(byId("result-details"), true);
 }
 
@@ -300,7 +329,7 @@ async function search() {
     }) : {keys: [...entries.keys()]};
     if (id === searchVersion) drawResults(keys);
   } catch (error) {
-    if (id === searchVersion) notice(error.message);
+    if (id === searchVersion) notice("搜索失败", "error", MaterialUI.errorDetails("查看错误详情", error.message));
   }
 }
 
@@ -326,17 +355,25 @@ async function load(action, options, automatic = false) {
     drawCalibration();
     drawNeighbours();
     await search();
-    const guidance = positionsChanged ? `已更新位置 · ${view.entries.length} 份涂装 / ${view.columns} 列。请重新选择起点后定位。`
-      : "涂装资料已更新，列表顺序未变。";
-    notice([changed ? (automatic ? "检测到存档改动。" : "") + guidance : "", view.warning].filter(Boolean).join(" "));
+    const warnings = view.warning ? [node("p", view.warning)] : [];
+    if (positionsChanged) {
+      const facts = node("div", undefined, "notice-facts");
+      facts.append(node("span", `${view.entries.length} 份涂装`), node("span", `${view.columns} 列`));
+      notice("位置已更新", view.warning ? "warning" : "success", facts, node("p", "请重新选择起点。"), ...warnings);
+    } else if (changed) {
+      notice("涂装资料已更新", view.warning ? "warning" : "success", node("p", "列表顺序未变。"), ...warnings);
+    } else if (view.warning) notice(view.warning, "warning");
+    else if (action === "refresh" && !automatic) notice("位置已刷新", "success");
+    else notice();
   } catch (error) {
     stale = true;
-    notice(error.message);
+    notice(view ? "位置更新失败" : "存档读取失败", "error",
+      MaterialUI.errorDetails("查看错误详情", error.message));
     if (!view) {
       byId("source").textContent = byId("status-title").textContent = "尚未读取存档";
       byId("sources").open = true;
       byId("dialog-reason").textContent = "载入存档后可查看当前写入条件。";
-      byId("neighbours").replaceChildren(node("p", "请先选择游戏存档或存档副本。", "empty"));
+      byId("neighbours").replaceChildren(node("p", "请先选择游戏存档或存档副本。", "ui-empty"));
     }
   } finally {
     busy = false;
@@ -374,7 +411,8 @@ async function check() {
   } catch (error) {
     if (checked === view && !busy) {
       stale = true;
-      notice(error.message + " 可使用「刷新位置」重试。");
+      notice("存档检查失败", "error", node("p", "使用「刷新位置」重试。"),
+        MaterialUI.errorDetails("查看错误详情", error.message));
       updateControls();
     }
   } finally {
@@ -390,7 +428,7 @@ async function choose(copy) {
   try {
     result = await request("pick", {kind: "directory", initial: view?.save || ""}, "api/navigator/pick");
   } catch (error) {
-    notice(error.message);
+    notice("选择存档失败", "error", MaterialUI.errorDetails("查看错误详情", error.message));
   } finally {
     busy = false;
     updateControls();
@@ -429,7 +467,7 @@ function startFrom(key) {
     const column = key === "first" ? 1 : entries.get(key).column;
     clearNavigation("选中要找的涂装，点击「设为导航目标」。");
     origin = key;
-    readout(`起点 · 第 ${column} 列`, byId("route").textContent);
+    readout("起点已设置", `第 ${column} 列`, byId("route").textContent);
     drawNeighbours();
     updateControls();
   };
@@ -439,7 +477,8 @@ function startFrom(key) {
 
 function showSession(message) {
   const entry = entries.get(target);
-  readout(message, entry ? `${entry.name} · ${position(entry)}` : "滚动完成后切回工具，选择实际落点并记录。");
+  if (entry) readout(message, entry.name, position(entry));
+  else readout(message, "滚动完成后切回工具，选择实际落点并记录。");
 }
 
 byId("auto").addEventListener("click", () => load("load"));
@@ -487,8 +526,11 @@ byId("record").addEventListener("click", () => command("record", {end: selected}
 byId("abandon").addEventListener("click", () => command("stop", {}, () => {
   clearNavigation("已放弃本次样本。");
 }));
-byId("reset-calibration").addEventListener("click", () => {
-  if (window.confirm("清除已有的滚轮校准记录？")) command("reset_calibration", {}, () => {
+const resetCalibrationDialog = byId("reset-calibration-dialog");
+byId("reset-calibration").addEventListener("click", () => resetCalibrationDialog.showModal());
+byId("confirm-reset-calibration").addEventListener("click", () => {
+  resetCalibrationDialog.close();
+  command("reset_calibration", {}, () => {
     clearNavigation("已重置校准。");
     drawNeighbours();
   });
@@ -571,13 +613,7 @@ function showTab(id) {
     byId(tab.dataset.tab).hidden = !active;
   }
 }
-const tabHelp = {
-  navigation: "设置起点、选择目标，或重置导航。",
-  calibration: "确定滚轮方向并测量每格移动的列数。",
-  records: "查看每次测量的起止列与滚轮格数。",
-};
 for (const tab of tabs) {
-  tab.dataset.help = tabHelp[tab.dataset.tab];
   tab.onclick = () => showTab(tab.dataset.tab);
 }
 byId("conditions").onclick = () => byId("status-dialog").showModal();
@@ -586,17 +622,6 @@ for (const dialog of document.querySelectorAll("dialog")) {
     const rect = dialog.getBoundingClientRect();
     if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right ||
         event.clientY < rect.top || event.clientY > rect.bottom)) dialog.close();
-  });
-}
-for (const [id, description] of Object.entries({
-  clear: "清空两个条件，显示全部涂装。", field: "选择第一个搜索字段。", field2: "选择第二个搜索字段。",
-  auto: "自动发现当前游戏存档。", game: "选择要读取的游戏存档目录。", copy: "选择本地存档副本。",
-  refresh: "重新读取存档，按当前涂装顺序计算行列。", conditions: "查看当前存档写入条件。",
-})) byId(id).dataset.help = description;
-for (const eventName of ["pointerover", "focusin"]) {
-  document.addEventListener(eventName, event => {
-    const control = event.target.closest("[data-help]");
-    if (control) byId("help").textContent = control.dataset.help;
   });
 }
 for (const eventName of ["scroll", "blur", "resize"]) window.addEventListener(eventName, hideHover, true);
