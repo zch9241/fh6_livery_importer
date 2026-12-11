@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 from dedupe_liveries import dedupe_location, load_candidates, write_report
-from import_liveries import entry_id, signature
+from import_liveries import SIGNATURE_FIELDS, entry_id, signature
 from livery_cache_lock import CacheBusy, cache_guard, path_digest
 from livery_paths import DEFAULT_BACKUP_ROOT, ImportBlocked, app_data_root, check_path, is_link, validate_paths
 from livery_settings import Settings
@@ -72,6 +72,15 @@ def read_manifest(path: Path) -> tuple[dict, str]:
 def walk_tree(path: Path) -> dict:
     found = {}
 
+    def check_signature(item: Path, before: tuple, after: tuple, phase: str) -> None:
+        if before != after:
+            changes = "\n".join(
+                f"{field}  {old} → {new}"
+                for field, old, new in zip(SIGNATURE_FIELDS, before, after, strict=True)
+                if old != new
+            )
+            raise ImportBlocked(f"读取期间目录发生变化。\n{item}\n{phase}与首次读取相比：\n{changes}")
+
     def visit(item: Path) -> None:
         info = item.lstat()
         if is_link(info):
@@ -82,15 +91,14 @@ def walk_tree(path: Path) -> dict:
             kind = "file"
         else:
             raise ImportBlocked(f"目录包含无法识别的文件类型。{item}")
-        found[item.relative_to(path).as_posix()] = (kind, signature(info))
+        before = signature(info)
+        found[item.relative_to(path).as_posix()] = (kind, before)
         if kind == "directory":
             with pin_directory(item) as pinned:
-                if signature(pinned) != signature(info):
-                    raise ImportBlocked(f"读取期间目录发生变化。{item}")
+                check_signature(item, before, signature(pinned), "打开目录后")
                 for child in sorted(item.iterdir()):
                     visit(child)
-        if signature(item.lstat()) != signature(info):
-            raise ImportBlocked(f"读取期间目录发生变化。{item}")
+        check_signature(item, before, signature(item.lstat()), "遍历完成后" if kind == "directory" else "结束检查时")
 
     visit(path)
     return found

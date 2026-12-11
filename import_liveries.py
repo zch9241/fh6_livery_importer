@@ -11,6 +11,7 @@ import sys
 import uuid
 from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
+from operator import attrgetter
 from pathlib import Path
 
 from dedupe_liveries import CHUNK_SIZE, LiveryFiles, check_path, locked_manifest, write_report
@@ -38,8 +39,8 @@ def entry_id(info: os.stat_result) -> list[int]:
     return [info.st_dev, info.st_ino]
 
 
-def signature(info: os.stat_result) -> tuple:
-    return (*entry_id(info), info.st_size, info.st_mtime_ns, info.st_ctime_ns)
+SIGNATURE_FIELDS = ("st_dev", "st_ino", "st_size", "st_mtime_ns", "st_ctime_ns")
+signature = attrgetter(*SIGNATURE_FIELDS)
 
 
 def rename_new(source: Path, target: Path) -> None:

@@ -172,6 +172,11 @@ uv run livery_app.py
 - [Beer CSS](https://github.com/beercss/beercss)：本项目使用的 Material Design 前端 UI 框架。
 - [Material Symbols](https://github.com/google/material-design-icons)：本项目使用的图标字体。
 
+## Special Thanks
+
+- `GPT-6.2 Sol` `GPT-6.2 Astra`：完成了项目的主要开发工作
+- `GPT 6.2 Thinking`：为前端界面修改提出了宝贵意见
+
 ## 开源许可（License）
 
 本项目采用 [GNU Affero General Public License v3.0](LICENSE)（AGPL-3.0）开源。
