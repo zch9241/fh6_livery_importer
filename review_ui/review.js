@@ -22,7 +22,7 @@ const filters = [
 ];
 const state = {
   report: null, id: null, filter: "review", busy: false, comparison: null,
-  oldDraft: null, selection: [], locationNotice: null,
+  oldDraft: null, selection: [], showOtherCandidates: false, locationNotice: null,
 };
 let locationsLoading = false;
 const collator = new Intl.Collator("zh-CN", {numeric: true, sensitivity: "base"});
@@ -76,24 +76,10 @@ function sourceName(source) {
 function sourcesFor(item) {
   const sources = item.sources.map(sourceName);
   if (!sources.length) return node("span", "来源无法读取", "subtle");
-  const details = node("details", null, "sources");
-  const summary = node("summary");
-  const first = node("span", sources[0], "source-first");
-  withHelp(summary, state.report.source_root + "\\" + sources[0]);
-  summary.append(
-    first, node("span", sources.length > 1 ? "展开 " + (sources.length - 1) + " 条" : "展开", "source-expand"),
-    node("span", "收起", "source-collapse"),
-  );
-  details.append(summary);
-  if (sources.length === 1) return details;
-  const list = node("ul");
-  for (const text of sources.slice(1)) {
-    const entry = node("li", text);
-    entry.title = state.report.source_root + "\\" + text;
-    list.append(entry);
-  }
-  details.append(list);
-  return details;
+  if (sources.length === 1) return node("span", state.report.source_root + "\\" + sources[0]);
+  const list = node("ul", null, "source-paths");
+  for (const text of sources) list.append(node("li", state.report.source_root + "\\" + text));
+  return list;
 }
 
 function hideHoverPreview() {
@@ -420,7 +406,7 @@ function comparisonDetails(comparison, candidate, scoreOutlet) {
   return detail;
 }
 
-function renderBatchDialog(candidates) {
+function renderBatchDialog(candidates, focusKey) {
   const [left, right] = state.selection.map(id => candidates.get(id));
   const comparison = left?.comparisons.find(other => other.candidate_id === right?.id);
   if (!comparison) {
@@ -428,7 +414,10 @@ function renderBatchDialog(candidates) {
     return;
   }
   const heading = node("div", null, "workspace-head");
-  heading.append(node("h2", "同批涂装对照"), button("关闭", () => batchDialog.close()));
+  const close = button("关闭", () => batchDialog.close(), "border ui-action compact");
+  close.autofocus = true;
+  close.dataset.reviewFocus = "close-comparison";
+  heading.append(node("h2", "同批涂装对照"), close);
   const pair = node("div", null, "compare-grid");
   for (const [title, item] of [["左侧涂装", left], ["右侧涂装", right]]) {
     pair.append(showCard(item.card, {title, source: sourcesFor(item), actions: [exclusionButton(item)],
@@ -436,118 +425,166 @@ function renderBatchDialog(candidates) {
   }
   batchDialog.replaceChildren(heading, pair, comparisonDetails(comparison, left.card));
   if (!batchDialog.open) batchDialog.showModal();
+  else if (focusKey) restoreReviewFocus(batchDialog, focusKey, close);
 }
 
-function galleryCard(item, candidates) {
+function galleryCard(item, candidates, openDetails) {
   const card = node("article", null, "card gallery-card ui-panel no-margin");
   const body = node("div", null, "card-body");
   const head = node("div", null, "gallery-card-head");
   const directory = item.card?.target_name || item.target_name;
-  const name = item.card?.name || directory;
-  const status = node("span", labels[item.status], "ui-badge");
-  if (item.batch_conflicts.length || item.reason) status.dataset.tone = "warning";
-  head.append(node("h4", name), status);
+  const name = candidateName(item);
+  const selected = state.selection.includes(item.id);
+  card.classList.toggle("gallery-card-selected", selected);
+  head.append(node("h4", name), candidateBadge(item));
   body.append(head);
   const inactive = ["removed", "imported", "reverted"].includes(item.status);
-  const model = item.car_name || `车辆 ID ${formatCarid(item.carid)}`;
-  const author = item.card && !["imported", "reverted"].includes(item.status) ? authorValue(item.card.author) : "—";
+  const model = candidateModel(item);
+  const author = item.card && !["imported", "reverted"].includes(item.status) ? authorValue(item.card.author) : "无法读取";
   const fields = detailFields([["车型", model], ["作者", author]]);
   fields.className = "gallery-card-fields no-margin";
   body.append(fields);
   const technical = node("details", null, "path-disclosure");
   const technicalFields = [
+    ["候选编号", item.id],
     ["涂装名称", name], ["车型", model], ["作者", typeof author === "string" ? author : author.cloneNode(true)],
-    ["目录", directory],
+    ["目标目录", directory], ["来源", sourcesFor(item)],
   ];
   if (item.car_name) technicalFields.push(["车辆 ID", formatCarid(item.carid)]);
   if (item.card && !inactive) {
     technicalFields.push(["header 身份字段", identityValue(item.card.header_author_identity)],
       ["C_livery 身份字段", identityValue(item.card.body_author_identity)]);
   }
-  technical.append(node("summary", "技术详情"), detailFields(technicalFields));
-  body.append(technical);
-  body.append(sourcesFor(item));
+  if (!inactive) technicalFields.push(["暂存副本", deleteButton(item)]);
+  const details = node("summary", "详情");
+  details.dataset.reviewFocus = "gallery-details-" + item.id;
+  technical.open = openDetails.has(details.dataset.reviewFocus);
+  technical.append(details, detailFields(technicalFields));
+  if (item.batch_conflicts.length) body.append(node("p", "同名目录冲突", "gallery-alert danger"));
   if (item.reason) body.append(errorDetails(labels[item.status], item.reason));
+  else if (item.card?.metadata_error) body.append(errorDetails("元数据读取失败", item.card.metadata_error));
   if (!inactive) {
-    const actions = node("div", null, "actions gallery-actions");
+    const actions = node("div", null, "ui-action-row gallery-actions");
     const first = candidates.get(state.selection[0]);
-    const compare = button("对照", () => {
+    const compare = button(null, () => {
       state.selection = state.selection.includes(item.id)
         ? state.selection.filter(id => id !== item.id) : [...state.selection.slice(-1), item.id];
-      renderBatch(item.id);
-    }, null, state.busy || !item.comparisons.length || Boolean(first && first.carid !== item.carid));
-    compare.dataset.compareCandidate = item.id;
-    compare.setAttribute("aria-pressed", String(state.selection.includes(item.id)));
-    actions.append(withHelp(compare, "选择同一车型的两张卡片，进行详细比较。"),
-      exclusionButton(item), deleteButton(item));
+      renderBatch(compare);
+    }, "border ui-action compact", state.busy || !item.comparisons.length || Boolean(first && first.carid !== item.carid));
+    const check = node("span", "check", "ui-icon");
+    check.setAttribute("aria-hidden", "true");
+    check.hidden = !selected;
+    compare.append(check, node("span", selected ? "已选对照" : "对照"));
+    compare.dataset.reviewFocus = "compare-" + item.id;
+    compare.setAttribute("aria-pressed", String(selected));
+    actions.append(compare, exclusionButton(item));
     body.append(actions);
   }
-  const media = node("div", null, "gallery-media");
-  media.append(item.card && !inactive
-    ? imageFor(item.card, {preview: true}) : node("div", "无缩略图", "image-placeholder"));
+  body.append(technical);
+  const media = node("div", null, "review-media");
+  const image = item.card && !inactive ? imageFor(item.card, {preview: true}) : node("div", "无缩略图", "image-placeholder");
+  if (image.matches("button")) image.dataset.reviewFocus = "gallery-image-" + item.id;
+  media.append(image);
   card.append(media, body);
   return card;
 }
 
-function galleryGrid(ids, candidates) {
+function galleryGrid(ids, candidates, openDetails) {
   const grid = node("div", null, "gallery-grid");
-  for (const id of ids) grid.append(galleryCard(candidates.get(id), candidates));
+  for (const id of ids) grid.append(galleryCard(candidates.get(id), candidates, openDetails));
   return grid;
 }
 
-function renderBatch(focusCandidate) {
+function renderBatch(focus = document.activeElement, returnFocus) {
   hideHoverPreview();
   const {candidates: items, batch_conflicts: conflicts, batch_groups: sections} = state.report;
   const candidates = new Map(items.map(item => [item.id, item]));
   state.selection = state.selection.filter(id => candidates.get(id)?.comparisons.length);
-  workspace.replaceChildren();
+  const previousContent = workspace.querySelector(".batch-content");
+  const scroll = previousContent?.scrollTop ?? 0;
+  const openDetails = openReviewDetails(previousContent);
+  state.showOtherCandidates = previousContent?.querySelector(".gallery-other")?.open ?? state.showOtherCandidates;
+  const focusKey = workspace.contains(focus) ? focus.dataset.reviewFocus : null;
+  const dialogFocusKey = batchDialog.contains(focus) ? focus.dataset.reviewFocus : null;
+
   const heading = node("div", null, "workspace-head batch-heading");
   const title = node("div");
   const stats = node("div", null, "batch-stats");
-  const conflictStatus = node("span", `同名冲突 ${conflicts.length} 组`, "ui-badge");
-  if (conflicts.length) conflictStatus.dataset.tone = "warning";
-  stats.append(node("span", `保留 ${items.filter(item => item.status === "retained").length} 份`, "ui-badge"), conflictStatus);
+  stats.append(node("span", `保留 ${items.filter(item => item.status === "retained").length} 份`),
+    node("span", `不导入 ${items.filter(item => item.status === "skipped").length} 份`));
   title.append(node("h2", "同批审核"), stats);
-  const actions = node("div", null, "actions batch-actions");
+  const selection = node("div", null, "ui-action-row batch-selection");
+  selection.setAttribute("role", "status");
   if (state.selection.length === 1) {
-    actions.append(node("p", "已选候选 " + state.selection[0] + "，请选择另一份同车涂装。", "subtle"),
-      button("取消选择", () => { state.selection = []; renderBatch(); }, null, state.busy));
+    const first = candidates.get(state.selection[0]);
+    const prompt = node("p", null, "subtle");
+    prompt.append(node("strong", "已选「" + candidateName(first) + "」"), node("span", "请选择另一份同车型涂装。"));
+    const cancel = button("取消选择", () => { state.selection = []; renderBatch(cancel, "compare-" + first.id); },
+      "border ui-action compact", state.busy);
+    selection.append(prompt, cancel);
   }
-  actions.append(button("进入存档审核", () => requestReview({action: "complete_batch"}),
-    "primary ui-action", state.busy || conflicts.length > 0));
-  heading.append(title, actions);
-  workspace.append(heading);
+  const phaseActions = node("div", null, "ui-action-row batch-actions");
+  const next = button("进入存档审核", () => requestReview({action: "complete_batch"}), "primary ui-action", state.busy || conflicts.length > 0);
+  next.dataset.reviewFocus = "complete-batch";
+  if (conflicts.length) {
+    const blocked = node("p", `请先处理 ${conflicts.length} 组同名目录冲突。`, "danger");
+    blocked.id = "batch-gate";
+    next.setAttribute("aria-describedby", blocked.id);
+    phaseActions.append(blocked);
+  }
+  phaseActions.append(next);
+  heading.append(title, selection, phaseActions);
 
-  if (!items.length) workspace.append(node("p", "本批没有候选涂装", "empty"));
+  const content = node("div", null, "batch-content");
+  if (!items.length) content.append(node("p", "本批没有候选涂装", "ui-empty"));
+  const unresolved = [];
+  const resolved = [];
+  const similar = [];
   const otherIds = [];
   for (const section of sections) {
     otherIds.push(...section.other);
-    const groups = [
-      ...section.conflicts.map(ids => [
-        ids.some(id => candidates.get(id).batch_conflicts.length) ? "同名冲突（最多保留一份）" : "同名目录",
-        ids,
-      ]),
-      ...section.similar.map(ids => ["相似度 ≥ " + state.report.similarity_threshold + "%", ids]),
-    ];
+    for (const ids of section.conflicts) {
+      const target = ids.some(id => candidates.get(id).batch_conflicts.length) ? unresolved : resolved;
+      target.push({ids, directory: candidates.get(ids[0]).target_name});
+    }
+    for (const ids of section.similar) similar.push({ids});
+  }
+  for (const [label, groups] of [["待处理同名冲突", unresolved], ["相似涂装", similar], ["同名目录记录", resolved]]) {
     if (!groups.length) continue;
     const area = node("section", null, "gallery-section");
-    const carName = candidates.get(groups[0][1][0]).car_name;
-    area.append(node("h3", carName || "车型 " + section.carid));
-    for (const [label, ids] of groups) {
+    area.append(node("h3", label));
+    if (groups === similar) area.append(node("p", `纹饰相似度至少 ${state.report.similarity_threshold}%`, "subtle"));
+    for (const {ids, directory} of groups) {
       const group = node("div", null, "gallery-group");
-      group.append(node("p", label, "subtle"), galleryGrid(ids, candidates));
+      group.append(node("h4", candidateModel(candidates.get(ids[0]))));
+      if (directory) group.append(node("code", directory, "gallery-directory"));
+      group.append(galleryGrid(ids, candidates, openDetails));
       area.append(group);
     }
-    workspace.append(area);
+    content.append(area);
   }
   if (otherIds.length) {
-    const area = node("section", null, "gallery-section");
-    area.append(node("h3", "其他候选"), galleryGrid(otherIds, candidates));
-    workspace.append(area);
+    const area = node("details", null, "gallery-section gallery-other");
+    const summary = node("summary", `其他候选（${otherIds.length} 份）`);
+    summary.dataset.reviewFocus = "other-candidates";
+    area.append(summary);
+    area.open = state.showOtherCandidates;
+    const addCards = () => {
+      if (area.open && area.childElementCount === 1) area.append(galleryGrid(otherIds, candidates, openDetails));
+    };
+    area.addEventListener("toggle", () => {
+      if (!area.isConnected) return;
+      state.showOtherCandidates = area.open;
+      addCards();
+    });
+    addCards();
+    content.append(area);
   }
-  renderBatchDialog(candidates);
-  if (focusCandidate && !batchDialog.open) {
-    workspace.querySelector(`[data-compare-candidate="${CSS.escape(focusCandidate)}"]`)?.focus();
+  workspace.replaceChildren(heading, content);
+  content.scrollTop = scroll;
+  renderBatchDialog(candidates, dialogFocusKey);
+  if (!batchDialog.open && (returnFocus || focusKey)) {
+    restoreReviewFocus(workspace, returnFocus || focusKey, next.disabled ? refresh : next);
   }
 }
 
@@ -709,8 +746,7 @@ function renderSave(focus = document.activeElement, previousId = state.id) {
   const listScroll = candidateList.scrollTop;
   const previousContent = workspace.querySelector(".save-detail");
   const detailScroll = previousContent?.scrollTop ?? 0;
-  const openDetails = new Set(Array.from(previousContent?.querySelectorAll("details[open] > summary[data-review-focus]") || [],
-    summary => summary.dataset.reviewFocus));
+  const openDetails = openReviewDetails(previousContent);
   const focusKey = review.contains(focus) && focus !== candidateSearch ? focus.dataset.reviewFocus : null;
   const items = renderList();
   const index = items.findIndex(item => item.id === state.id);
@@ -754,18 +790,25 @@ function renderSave(focus = document.activeElement, previousId = state.id) {
   candidateList.scrollTop = listScroll;
 
   const selected = candidateList.querySelector('[aria-current="true"]');
-  if (focusKey) {
-    const restored = review.querySelector(`[data-review-focus="${CSS.escape(focusKey)}"]`);
-    const closed = restored?.closest("details:not([open])");
-    const usable = restored && !restored.disabled && (!closed || restored === closed.firstElementChild) ? restored : null;
-    (usable || selected || candidateSearch).focus({preventScroll: true});
-  }
+  if (focusKey) restoreReviewFocus(review, focusKey, selected || candidateSearch);
   if (selected && (previousId !== state.id || !previousContent)) {
     const row = selected.getBoundingClientRect();
     const list = candidateList.getBoundingClientRect();
     if (row.top < list.top) candidateList.scrollTop += row.top - list.top - 4;
     else if (row.bottom > list.bottom) candidateList.scrollTop += row.bottom - list.bottom + 4;
   }
+}
+
+function openReviewDetails(content) {
+  return new Set(Array.from(content?.querySelectorAll("details[open] > summary[data-review-focus]") || [],
+    summary => summary.dataset.reviewFocus));
+}
+
+function restoreReviewFocus(scope, key, fallback) {
+  const restored = scope.querySelector(`[data-review-focus="${CSS.escape(key)}"]`);
+  const closed = restored?.closest("details:not([open])");
+  const usable = restored && !restored.disabled && (!closed || restored === closed.firstElementChild) ? restored : null;
+  (usable || fallback)?.focus({preventScroll: true});
 }
 
 function formatCarid(carid) {
@@ -1377,7 +1420,7 @@ function render(focus) {
     control.hidden = !visible;
     control.disabled = state.busy || (control === openMetadata && Boolean(invalidMarks));
   }
-  if (isBatch) renderBatch();
+  if (isBatch) renderBatch(focus);
   else if (isMetadata) renderMetadata();
   else if (isImport) renderImport();
   else renderSave(focus);
@@ -1507,6 +1550,6 @@ batchDialog.addEventListener("close", () => {
   const previous = state.selection.at(-1);
   batchDialog.replaceChildren();
   state.selection = [];
-  if (state.report?.phase === "batch") renderBatch(previous);
+  if (state.report?.phase === "batch") renderBatch(document.activeElement, previous ? "compare-" + previous : null);
 });
 requestReview();
