@@ -1599,7 +1599,7 @@ async function requestReview(choice) {
     state.busy = refresh.disabled = false;
     candidateSearch.disabled = false;
     workspace.setAttribute("aria-busy", "false");
-    if (!state.report) workspace.replaceChildren(node("p", "无法读取审核批次。", "empty"));
+    if (!state.report) workspace.replaceChildren(node("p", "请选择「刷新审核」重试。", "ui-empty"));
     const restoreFocus = document.activeElement === document.body || document.activeElement === focus;
     render(restoreFocus ? focus : document.activeElement);
     if (restoreFocus) {

@@ -1,31 +1,6 @@
 "use strict";
 
 const MaterialUI = (() => {
-  const local = document.getElementById("beer-styles");
-
-  function upgradeStyles() {
-    const online = document.createElement("link");
-    online.rel = "stylesheet";
-    online.media = "not all";
-    online.href = "https://cdn.jsdelivr.net/npm/beercss@5.0.3/dist/cdn/beer.min.css";
-    online.integrity = "sha384-EqZ6IXmk+4jeYN6dm7SEK3B8T8AMiHLEujTTup/LU1rSEjt1Ce8Vz8uI6NQ8czHg";
-    online.crossOrigin = "anonymous";
-    const timeout = setTimeout(() => online.remove(), 2500);
-    online.addEventListener("error", () => {
-      clearTimeout(timeout);
-      online.remove();
-    }, {once: true});
-    online.addEventListener("load", () => {
-      if (!online.isConnected) return;
-      clearTimeout(timeout);
-      online.media = "all";
-      local.remove();
-    }, {once: true});
-    local.after(online);
-  }
-
-  if (local && navigator.onLine) window.addEventListener("load", upgradeStyles, {once: true});
-
   let appearanceRequest = 0;
   async function refreshAppearance() {
     const current = ++appearanceRequest;
@@ -210,8 +185,8 @@ const MaterialUI = (() => {
     let data;
     try {
       data = await response.json();
-    } catch {
-      throw new Error(`本机服务返回的内容无法解析为 JSON（HTTP ${response.status}）。请刷新页面；若会话已结束，请从首页重新打开批次。`);
+    } catch (cause) {
+      throw new Error(`无法读取服务响应（HTTP ${response.status}）。刷新后重试。会话结束时，请从首页重新打开批次。\n${cause.message}`, {cause});
     }
     if (!response.ok || !data || typeof data !== "object" || Array.isArray(data)) {
       const reason = response.ok ? "响应中缺少预期的数据对象。" : "服务拒绝了请求，未提供进一步说明。";

@@ -107,7 +107,6 @@ details summary::-webkit-details-marker { display: revert; }
 .candidate-stats { display: flex; flex-wrap: wrap; gap: 0 var(--ui-space-3); padding-block-end: var(--ui-space-2); }
 .candidate-stats > div { display: flex; align-items: baseline; gap: var(--ui-space-1); }
 .candidate-stats dd { margin: 0; font-variant-numeric: tabular-nums; font-weight: 650; }
-.actions { display: flex; flex-wrap: wrap; gap: var(--ui-space-2); }
 .header-actions { justify-content: end; min-inline-size: 0; }
 #candidates {
   display: flex;
@@ -175,7 +174,6 @@ section#workspace { min-inline-size: 0; padding: var(--ui-space-4) var(--ui-cont
   margin-bottom: .8rem;
 }
 .workspace-head > *, .comparison-head > * { min-width: 0; overflow-wrap: anywhere; }
-.actions { margin-bottom: .75rem; }
 .import-workspace { display: grid; gap: var(--ui-space-6); }
 .review-page-title { font-size: var(--ui-text-page); }
 .import-section, .game-locations { display: grid; gap: var(--ui-space-2); padding-block: var(--ui-space-4); border-block-start: 1px solid var(--outline-variant); }
@@ -232,13 +230,6 @@ section#workspace { min-inline-size: 0; padding: var(--ui-space-4) var(--ui-cont
 #file-changes-dialog { --ui-dialog-width: 52rem; }
 #file-changes-dialog .restore-changes { max-height: 55vh; }
 #notice > button { margin-inline-start: .5rem; }
-.empty {
-  margin-bottom: .7rem;
-  padding: .65rem .85rem;
-  border: 1px solid var(--line);
-  border-radius: .85rem;
-  background: var(--paper);
-}
 .compare-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
