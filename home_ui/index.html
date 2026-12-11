@@ -42,7 +42,7 @@
       <div id="load-error" role="alert" hidden></div>
       <button id="retry-home" type="button" class="border ui-action">重新加载</button>
     </div>
-    <div id="storage-warning" role="status" hidden></div>
+    <div id="storage-warning" class="ui-notice" role="status" hidden></div>
     <section id="landing" class="home-view no-margin" aria-labelledby="landing-title">
       <h1 id="landing-title" class="ui-page-title" tabindex="-1">概览</h1>
       <div class="entry-grid">
@@ -50,7 +50,7 @@
           <span class="ui-icon entry-icon" aria-hidden="true">create_new_folder</span>
           <div class="entry-copy">
             <h2>新建导入批次</h2>
-            <p>全量备份存档、解包和查重，然后进入审核。</p>
+            <p>备份存档、解包并查重，完成后进入审核。</p>
           </div>
           <button type="button" class="primary ui-action" data-page="full" disabled>新建批次<span class="ui-icon" aria-hidden="true">arrow_forward</span></button>
         </article>
@@ -58,7 +58,7 @@
           <span class="ui-icon entry-icon" aria-hidden="true">folder_open</span>
           <div class="entry-copy">
             <h2>继续已有批次</h2>
-            <p>打开批次记录或选择清单，继续之前的操作。</p>
+            <p>接续查重、审核或查看导入记录。</p>
           </div>
           <button type="button" class="tonal ui-action" data-page="continue" disabled>打开批次记录</button>
         </article>
@@ -92,53 +92,63 @@
         </div>
       </div>
     </section>
-    <section id="author" aria-labelledby="author-title" hidden>
-      <h2 id="author-title" tabindex="-1">修改存档涂装作者</h2>
-      <form id="author-form">
+    <section id="author" class="home-view" aria-labelledby="author-title" hidden>
+      <div class="section-heading tool-page-heading">
+        <h1 id="author-title" class="ui-page-title" tabindex="-1">修改存档涂装作者</h1>
+        <button type="button" class="border ui-action" data-page="tools">返回辅助工具</button>
+      </div>
+      <form id="author-form" class="ui-panel home-panel">
         <div id="author-save-control"></div>
         <p id="author-backup-note" class="muted">首次读取所选存档时会创建并校验全量备份。</p>
-        <button type="submit" class="border" aria-describedby="author-backup-note">读取存档</button>
+        <button type="submit" class="primary ui-action" aria-describedby="author-backup-note">读取存档</button>
       </form>
       <div class="job-progress">
         <progress id="author-progress" class="circle tool-progress" aria-label="作者操作进度" hidden></progress>
-        <div id="author-status" role="status" tabindex="-1" hidden></div>
+        <div id="author-status" class="ui-notice" role="status" tabindex="-1" hidden></div>
       </div>
       <div id="author-list-panel" hidden>
-        <div id="author-car-error" class="notice" role="status" hidden></div>
-        <div id="author-location" class="inset"></div>
-        <div class="form-field">
-          <label for="author-filter">搜索涂装</label>
-          <div class="field border no-margin">
-            <input id="author-filter" type="search" placeholder="涂装名称、车型、作者显示名或目录">
+        <div id="author-car-error" class="ui-notice" role="status" hidden></div>
+        <div id="author-location" class="ui-notice"></div>
+        <div class="author-workspace">
+          <div class="author-list">
+            <div class="form-field">
+              <label for="author-filter">搜索涂装</label>
+              <div class="field border no-margin">
+                <input id="author-filter" type="search" placeholder="涂装名称、车型、作者或目录">
+              </div>
+            </div>
+            <label class="check">
+              <input id="author-errors-only" type="checkbox"
+                     data-tooltip="筛选作者显示名为空、两处作者身份字段不一致或相关字段无法读取的涂装">
+              仅显示作者字段异常
+            </label>
+            <p id="author-count" class="muted" role="status"></p>
+            <ul id="author-rows" class="tool-list"></ul>
+            <div id="author-pages" class="ui-action-row" hidden>
+              <button id="author-prev" type="button" class="border ui-action compact">上一页</button>
+              <button id="author-next" type="button" class="border ui-action compact">下一页</button>
+            </div>
           </div>
-        </div>
-        <label class="check">
-          <input id="author-errors-only" type="checkbox"
-                 data-tooltip="筛选作者显示名为空、两处作者身份字段不一致或相关字段无法读取的涂装">
-          仅显示作者字段异常
-        </label>
-        <div id="author-selection" class="inset" hidden>
-          <p id="author-selected"></p>
-          <div id="author-selected-error" class="message-error" role="status" hidden></div>
-          <div class="actions">
-            <button id="author-change" type="button" class="primary" disabled
-                    data-tooltip="选择当前存档中的作者身份并预览两处身份字段">修改作者</button>
-            <button id="author-undo" type="button" class="border" hidden
-                    data-tooltip="还原这份涂装上一次修改前的作者显示名和两处身份字段">撤销上次作者修改</button>
+          <div id="author-selection" class="ui-panel home-panel" hidden>
+            <div id="author-selected"></div>
+            <div id="author-selected-error" class="ui-notice message-error" role="status" hidden></div>
+            <div class="ui-action-row">
+              <button id="author-change" type="button" class="primary ui-action" disabled>修改作者</button>
+              <button id="author-undo" type="button" class="border ui-action" hidden>撤销上次作者修改</button>
+            </div>
           </div>
-        </div>
-        <p id="author-count" class="muted" role="status"></p>
-        <ul id="author-rows" class="tool-list"></ul>
-        <div id="author-pages" class="actions" hidden>
-          <button id="author-prev" type="button" class="border">上一页</button>
-          <button id="author-next" type="button" class="border">下一页</button>
         </div>
       </div>
     </section>
-    <section id="cache" aria-labelledby="cache-title" hidden>
-      <h2 id="cache-title" tabindex="-1">清理备份与暂存</h2>
-      <button id="cache-refresh" type="button" class="border" data-tooltip="按当前设置重新读取备份和暂存目录">刷新</button>
-      <div id="cache-status" role="status" tabindex="-1" hidden></div>
+    <section id="cache" class="home-view" aria-labelledby="cache-title" hidden>
+      <div class="section-heading tool-page-heading">
+        <h1 id="cache-title" class="ui-page-title" tabindex="-1">清理备份与暂存</h1>
+        <div class="ui-action-row">
+          <button id="cache-refresh" type="button" class="border ui-action">刷新</button>
+          <button type="button" class="border ui-action" data-page="tools">返回辅助工具</button>
+        </div>
+      </div>
+      <div id="cache-status" class="ui-notice" role="status" tabindex="-1" hidden></div>
       <div id="cache-results"></div>
       <div id="cache-groups"></div>
     </section>
@@ -202,25 +212,29 @@
         </div>
       </div>
     </section>
-    <section id="settings" aria-labelledby="settings-title" hidden>
-      <h2 id="settings-title" tabindex="-1">设置</h2>
+    <section id="settings" class="home-view" aria-labelledby="settings-title" hidden>
+      <h1 id="settings-title" class="ui-page-title" tabindex="-1">设置</h1>
       <form id="settings-form">
-        <fieldset class="settings-group">
-          <legend>主题模式</legend>
-          <div class="mode-list">
-            <label><input type="radio" name="theme_mode" value="system" checked>跟随系统</label>
-            <label><input type="radio" name="theme_mode" value="light">浅色</label>
-            <label><input type="radio" name="theme_mode" value="dark">深色</label>
-          </div>
-        </fieldset>
-        <fieldset class="settings-group">
-          <legend>主题色彩</legend>
-          <div class="theme-colors">
-            <button type="button" id="windows-accent" aria-pressed="true" data-tooltip="使用 Windows 设置里的系统强调色">Windows 强调色</button>
-            <div id="preset-colors"></div>
-            <button type="button" id="choose-color" aria-haspopup="dialog" aria-controls="color-panel" data-tooltip="通过色相、饱和度和亮度自定义界面强调色">自定义颜色</button>
-          </div>
-        </fieldset>
+        <section id="appearance-settings" class="settings-section" aria-labelledby="appearance-title">
+          <h2 id="appearance-title">外观</h2>
+          <p class="muted">主题将在保存设置后应用。</p>
+          <fieldset class="settings-group appearance-options">
+            <legend>主题模式</legend>
+            <div class="mode-list">
+              <label><input type="radio" name="theme_mode" value="system" checked>跟随系统</label>
+              <label><input type="radio" name="theme_mode" value="light">浅色</label>
+              <label><input type="radio" name="theme_mode" value="dark">深色</label>
+            </div>
+          </fieldset>
+          <fieldset class="settings-group appearance-options">
+            <legend>强调色</legend>
+            <div class="theme-colors">
+              <button type="button" id="windows-accent" class="border ui-action" aria-pressed="true">Windows 强调色</button>
+              <div id="preset-colors"></div>
+              <button type="button" id="choose-color" class="border ui-action" aria-haspopup="dialog" aria-controls="color-panel">自定义颜色</button>
+            </div>
+          </fieldset>
+        </section>
         <div id="settings-fields"></div>
         <template id="cars-cdn-field">
           <div class="form-field">
@@ -230,11 +244,11 @@
             </div>
           </div>
         </template>
-        <div id="settings-message" role="status" hidden></div>
-        <div class="actions">
-          <button type="submit" class="primary">保存设置</button>
-          <button id="reload-settings" type="button" class="border" data-tooltip="重新读取已保存的本机设置">重新加载</button>
-          <button id="reset-settings" type="button" class="border" data-tooltip="将本机设置恢复为默认值">恢复默认值</button>
+        <div id="settings-message" class="ui-notice" role="status" hidden></div>
+        <div class="ui-action-row settings-actions">
+          <button type="submit" class="primary ui-action">保存设置</button>
+          <button id="reload-settings" type="button" class="border ui-action">重新加载</button>
+          <button id="reset-settings" type="button" class="border ui-action">恢复默认值</button>
         </div>
       </form>
     </section>
@@ -248,12 +262,12 @@
       <div id="result"></div>
     </section>
   </main>
-  <dialog id="tool-dialog" aria-labelledby="tool-dialog-title"></dialog>
+  <dialog id="tool-dialog" class="ui-dialog" aria-labelledby="tool-dialog-title"></dialog>
   <dialog id="color-panel" class="right" aria-labelledby="color-title">
     <header>
       <h2 id="color-title">自定义颜色</h2>
-      <button type="button" id="cancel-color" data-tooltip="关闭颜色面板，放弃本次调整。">取消</button>
-      <button type="button" id="confirm-color" class="primary" data-tooltip="选用这个颜色，随后可在设置中保存。">确定</button>
+      <button type="button" id="cancel-color" class="border ui-action compact">取消</button>
+      <button type="button" id="confirm-color" class="tonal ui-action compact">使用此颜色</button>
     </header>
     <div class="color-sample"><span aria-hidden="true"></span><output id="color-hex" aria-label="所选颜色"></output></div>
     <div class="color-sliders">

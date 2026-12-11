@@ -93,6 +93,16 @@ body button.ui-nav-item[aria-current="page"] > .ui-icon {
   outline-offset: 3px;
 }
 
+@media (width > 48rem) {
+  .ui-workbench::before {
+    content: "";
+    grid-area: sidebar;
+    background: var(--surface-container-low);
+    border-inline-end: 1px solid var(--outline-variant);
+  }
+  .ui-workbench > .ui-sidebar { position: sticky; inset-block-start: 0; align-self: start; }
+}
+
 @media (max-width: 48rem) {
   .ui-workbench {
     grid-template-columns: minmax(0, 1fr);

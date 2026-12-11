@@ -7,7 +7,8 @@ const pageSize = 75;
 let dialogOrigin;
 
 function toolButton(label, tip, onClick, style) {
-  return MaterialUI.withHelp(button(label, onClick, style), tip);
+  const control = button(label, onClick, `${style || "border"} ui-action compact`);
+  return tip ? MaterialUI.withHelp(control, tip) : control;
 }
 
 function toolDialogBody(title, closeLabel, origin) {
@@ -15,7 +16,7 @@ function toolDialogBody(title, closeLabel, origin) {
   heading.id = "tool-dialog-title";
   heading.tabIndex = -1;
   const header = node("div", undefined, "tool-dialog-head");
-  header.append(heading, toolButton(closeLabel, "返回当前列表", () => toolDialog.close()));
+  header.append(heading, toolButton(closeLabel, null, () => toolDialog.close()));
   const body = node("div");
   toolDialog.replaceChildren(header, body);
   if (!toolDialog.open) {
@@ -33,7 +34,7 @@ toolDialog.addEventListener("close", () => {
 
 function toolBusy(page, busy) {
   state.running = busy;
-  byId("home").disabled = busy;
+  updateNavigation();
   if (page === "author") {
     for (const id of ["author-form", "author-list-panel"]) byId(id).inert = busy;
     byId("author-progress").hidden = !busy;
@@ -48,7 +49,7 @@ function authorInputs() {
 }
 
 function carLabel(row) {
-  return row.car || `车型编号 ${row.carid}`;
+  return row.car || (row.carid ? `车辆 ID ${row.carid}` : "车型未知");
 }
 
 function liveryLabel(name) {
@@ -77,10 +78,11 @@ async function loadSavedLiveries(preserve = true, success = "", failure = false)
     }
     authorView.data = result;
     byId("author-list-panel").hidden = false;
-    byId("author-location").replaceChildren(details([
-      ["实际存档路径", result.save_root], ["账号目录", inputs.save_copy ? null : result.account],
-      ["本次全量备份位置", authorView.session.backup_manifest],
-    ]));
+    const location = byId("author-location");
+    const backup = node("details");
+    backup.open = Boolean(location.querySelector("details[open]"));
+    backup.append(node("summary", "本次全量备份清单"), node("p", authorView.session.backup_manifest));
+    location.replaceChildren(details([["实际存档路径", result.save_root], ["账号目录", inputs.save_copy ? null : result.account]]), backup);
     message("author-car-error", result.car_error, true);
     let currentMessage = result.error || success;
     if (result.recovery) {
@@ -114,7 +116,9 @@ async function selectLivery(row) {
   byId("author-undo").disabled = true;
   message("author-selected-error", "");
   if (!row) return;
-  byId("author-selected").textContent = `${liveryLabel(row.name)} | ${carLabel(row)}\n${row.directory}`;
+  byId("author-selected").replaceChildren(node("h2", liveryLabel(row.name)), details([
+    ["车型", carLabel(row)], ["作者", authorLabel(row.author)], ["目录", row.directory],
+  ]));
   try {
     const detail = await api("author/detail", {...authorInputs(), target: row.id});
     if (authorView.selected !== row) return;
@@ -136,13 +140,13 @@ function renderLiveries() {
   const errorsOnly = byId("author-errors-only").checked;
   const rows = authorView.data.rows.filter(row =>
     (!errorsOnly || row.author_issues.length) && [row.name, row.car, row.carid, row.author, row.directory]
-      .some(value => value?.toLocaleLowerCase().includes(query)));
+      .some(value => String(value ?? "").toLocaleLowerCase().includes(query)));
   const total = Math.max(1, Math.ceil(rows.length / pageSize));
   authorView.page = Math.min(authorView.page, total - 1);
   const start = authorView.page * pageSize;
   byId("author-count").textContent = rows.length
     ? `共 ${rows.length} 条涂装${total > 1 ? `（第 ${authorView.page + 1} / ${total} 页）` : ""}`
-    : "没有匹配的涂装。";
+    : authorView.data.rows.length ? "无匹配涂装" : "存档没有涂装";
   byId("author-pages").hidden = total < 2;
   byId("author-prev").disabled = !authorView.page;
   byId("author-next").disabled = authorView.page + 1 === total;
@@ -160,11 +164,11 @@ function renderLiveries() {
     const copy = node("span");
     const authorStyle = row.author_issues.length ? "field-error" : "muted";
     copy.append(node("strong", liveryLabel(row.name)), node("span", carLabel(row), "muted"),
-      node("span", `作者显示名 | ${authorLabel(row.author)}`, authorStyle),
-      node("span", row.directory, "muted"));
+      node("span", `作者 ${authorLabel(row.author)}`, authorStyle));
+    if (!row.id) copy.append(node("span", row.directory, "muted"));
     caption.append(radio, copy);
-    const view = toolButton("查看元数据", "查看涂装、车型、缩略图及作者身份字段",
-      () => showLiveryMetadata(row, view));
+    const view = toolButton("查看元数据", null, () => showLiveryMetadata(row, view));
+    view.setAttribute("aria-haspopup", "dialog");
     view.disabled = !row.id;
     item.append(caption, view);
     if (row.author_issues.length) item.append(MaterialUI.errorDetails("作者字段异常", row.author_issues.join("\n")));
@@ -236,10 +240,10 @@ async function chooseSaveAuthor() {
       skipped.append(node("summary", `${failures.length} 个作者来源无法读取`), list);
       body.append(skipped);
     }
-    const actions = node("div", undefined, "actions");
+    const actions = node("div", undefined, "ui-action-row ui-dialog-actions");
     actions.append(preview);
     body.append(actions);
-    body.querySelector("input[type='search']").focus();
+    body.querySelector("input[type='search']")?.focus();
   } catch (error) {
     status.replaceChildren(MaterialUI.errorDetails("存档作者列表读取失败", error.message));
   }
@@ -276,10 +280,10 @@ async function previewAuthor(row, action, author) {
     ]));
     body.replaceChildren(target, compare);
     if (plan.no_change) {
-      body.append(node("p", "当前作者显示名和两处身份字段已一致，无需修改。", "notice"));
+      body.append(node("p", "作者信息已一致。", "ui-notice"));
       return;
     }
-    const actions = node("div", undefined, "actions");
+    const actions = node("div", undefined, "ui-action-row ui-dialog-actions");
     actions.append(toolButton(undo ? "确认撤销" : "确认修改",
       undo ? "校验当前文件并还原上次修改前的作者字段" : "使用本次全量备份，校验当前文件并写入作者字段",
       () => runAuthor({...inputs, id: plan.id, token: plan.token}), "primary"));
@@ -424,7 +428,9 @@ async function expandCacheItem(item, disclosure, contents) {
       const next = result.files.slice(shown, shown + 100);
       for (const file of next) {
         const label = file.kind === "link" ? "链接" : file.kind === "directory" ? "目录" : formatBytes(file.size);
-        list.append(node("li", `${file.path} | ${label}`));
+        const row = node("li");
+        row.append(node("span", label, "ui-badge"), node("span", file.path));
+        list.append(row);
       }
       shown += next.length;
       more.hidden = shown === result.files.length;
@@ -441,28 +447,29 @@ function renderCache() {
   container.replaceChildren();
   for (const [kind, labels] of Object.entries(cacheGroups)) {
     const group = cacheView.data[kind];
-    const section = node("section", undefined, "inset");
+    const section = node("section", undefined, "ui-panel home-panel cache-section");
     const heading = node("h3", labels.title);
     heading.id = "cache-" + kind + "-title";
     section.setAttribute("aria-labelledby", heading.id);
-    section.append(heading, details([["实际根目录", group.root]]));
+    section.append(heading, details([["根目录", group.root]]));
     if (group.error) section.append(MaterialUI.errorDetails(labels.title + "目录读取失败", group.error));
     const selectable = group.items.filter(deletable);
     const chosen = new Set(selectable.map(item => item.id).filter(key => cacheView.selected[kind].has(key)));
     cacheView.selected[kind] = chosen;
     const checks = new Map();
-    const selectAll = toolButton("全选", "勾选本组内所有可删除的对象", () => {
+    const selectAll = toolButton("全选可删除项", null, () => {
       for (const item of selectable) chosen.add(item.id);
       update();
     });
-    const clear = toolButton("取消全选", "取消本组内的所有勾选", () => {
+    const clear = toolButton("取消选择", null, () => {
       chosen.clear();
       update();
     });
-    const remove = toolButton("删除所选", "核对将整份删除的对象和影响", () => previewCache(kind, remove), "primary");
+    const remove = toolButton("删除所选项", null, () => previewCache(kind, remove), "border text-danger");
+    remove.setAttribute("aria-haspopup", "dialog");
     const count = node("span", undefined, "muted");
     count.setAttribute("role", "status");
-    const actions = node("div", undefined, "actions");
+    const actions = node("div", undefined, "ui-action-row cache-actions");
     actions.append(selectAll, clear, remove, count);
     section.append(actions);
     const list = node("ul", undefined, "tool-list");
@@ -481,13 +488,15 @@ function renderCache() {
       const copy = node("span");
       const timestamp = Date.parse(item.created_at || "");
       const when = Number.isNaN(timestamp) ? "时间未知" : new Date(timestamp).toLocaleString();
-      copy.append(node("strong", item.name), node("span", `${objectType(item)} | ${cacheStatus[item.status]}`, "muted"),
-        node("span", `${when} | ${formatBytes(item.size)}`, "muted"), node("span", item.path, "muted"));
-      if (item.account) copy.append(node("span", item.account, "muted"));
+      const status = node("span", cacheStatus[item.status], "ui-badge");
+      status.dataset.tone = ({busy: "warning", invalid: "error", partial: "warning"})[item.status] || "";
+      const facts = node("span", undefined, "cache-item-meta");
+      facts.append(node("span", objectType(item)), status, node("span", formatBytes(item.size)), node("span", when));
+      copy.append(node("strong", item.name), facts);
       caption.append(check, copy);
       const disclosure = node("details");
       const contents = node("div");
-      disclosure.append(node("summary", "内部文件"), contents);
+      disclosure.append(node("summary", "路径与内部文件"), details([["路径", item.path], ["账号目录", item.account]]), contents);
       disclosure.addEventListener("toggle", () => expandCacheItem(item, disclosure, contents));
       row.append(caption);
       if (item.reason) row.append(MaterialUI.errorDetails("缓存对象异常", item.reason));
@@ -495,7 +504,7 @@ function renderCache() {
       list.append(row);
     }
     if (group.items.length) section.append(list);
-    else if (!group.error) section.append(node("p", "此分组没有缓存对象。", "muted"));
+    else if (!group.error) section.append(node("p", "暂无缓存", "ui-empty"));
     container.append(section);
 
     function update() {
@@ -510,7 +519,7 @@ function renderCache() {
 }
 
 async function previewCache(kind, origin) {
-  const body = toolDialogBody("删除范围", "取消", origin);
+  const body = toolDialogBody("核对删除范围", "取消", origin);
   const status = node("div", "正在核对所选对象…");
   status.setAttribute("role", "status");
   body.append(status);
@@ -520,14 +529,18 @@ async function previewCache(kind, origin) {
     if (!toolDialog.open || !body.isConnected) return;
     const list = node("ul", undefined, "tool-file-list");
     for (const item of result.items) {
-      const display = [`${objectType(item)} | ${item.name} | ${formatBytes(item.size)}`, item.path, item.account];
-      list.append(node("li", display.filter(Boolean).join("\n")));
+      const row = node("li");
+      row.append(node("strong", item.name), details([["类型", objectType(item)], ["大小", formatBytes(item.size)],
+        ["路径", item.path], ["账号目录", item.account]]));
+      list.append(row);
     }
-    const actions = node("div", undefined, "actions");
-    actions.append(toolButton("确认删除", "永久删除预览中列出的完整快照或暂存批次",
-      () => deleteCache({kind, ids, token: result.token}), "primary"));
+    const actions = node("div", undefined, "ui-action-row ui-dialog-actions");
+    actions.append(toolButton(kind === "backup" ? "删除备份" : "删除暂存批次", null,
+      () => deleteCache({kind, ids, token: result.token}), "border text-danger"));
+    const impact = node("p", cacheGroups[kind].impact, "ui-notice");
+    impact.dataset.tone = "warning";
     body.replaceChildren(details([["本次删除", `${result.count} 项`], ["合计大小", formatBytes(result.size)]]),
-      node("p", cacheGroups[kind].impact, "notice"), list, actions);
+      impact, list, actions);
   } catch (error) {
     status.replaceChildren(MaterialUI.errorDetails("删除范围核对失败", error.message));
   }
@@ -545,15 +558,19 @@ async function deleteCache(request) {
     const result = await api("cache/delete", request);
     const list = node("ul", undefined, "tool-file-list");
     for (const item of result.items) {
-      const removed = item.removed_bytes == null ? "删除大小无法统计" : `已删除 ${formatBytes(item.removed_bytes)}`;
+      const removed = formatBytes(item.removed_bytes);
       const status = item.status === "deleted" ? "已删除" : "删除失败";
-      const row = node("li", `${status} | ${item.path}\n${removed}`);
+      const row = node("li");
+      const badge = node("span", status, "ui-badge");
+      badge.dataset.tone = item.status === "deleted" ? "success" : "error";
+      row.append(badge, details([["路径", item.path], ["已删除大小", removed]]));
       if (item.reason) row.append(MaterialUI.errorDetails("删除失败原因", item.reason));
       list.append(row);
     }
-    const summary = node("div", undefined, "inset");
+    const summary = node("div", undefined, "ui-notice");
     summary.setAttribute("role", "status");
-    summary.append(node("p", `已删除 ${result.deleted} / ${result.items.length} 项 | 已统计 ${formatBytes(result.size)}`), list);
+    summary.dataset.tone = result.deleted === result.items.length ? "success" : "warning";
+    summary.append(details([["已删除", `${result.deleted} / ${result.items.length} 项`], ["已统计空间", formatBytes(result.size)]]), list);
     results.replaceChildren(summary);
     await loadCache();
   } catch (error) {
