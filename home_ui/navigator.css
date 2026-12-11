@@ -143,9 +143,9 @@ body.navigator-shell :is(.thumb, .cover) > img {
 .tile .author, .tile time { font-size: 7.6cqi; font-weight: 600; line-height: 1.05; }
 .tile .cover { width: 100%; min-height: 0; color: #aaa; }
 .tile .cover img { transform: translateY(-3cqi); }
+.tile button.cover:not(:focus-visible) { outline: none; }
 .tile button.cover:focus-visible { outline-offset: -4px; }
-.tile.active { outline: 3px solid #c5f315; box-shadow: inset 0 0 0 2px #141414; }
-.tile.active .cover { width: calc(100% - 4px); justify-self: center; }
+.tile.active { outline: 3px solid #c5f315; }
 .profile { flex: 0 0 97px; color: white; background: #18161d; display: flex; flex-direction: column; border-radius: 5px; overflow: hidden; }
 .profile .cover { flex: 1; min-height: 52px; }
 .profile strong { background: #393541; padding: 7px 3px; text-align: center; font-size: 11px; overflow-wrap: anywhere; }
@@ -162,7 +162,7 @@ body.navigator-shell :is(.thumb, .cover) > img {
   gap: var(--ui-space-4);
   margin-block-start: var(--ui-space-3);
 }
-.tabs { justify-content: start; padding-block-end: var(--ui-space-2); border-block-end: 1px solid var(--outline-variant); }
+.navigator-tabs { justify-content: start; padding-block-end: var(--ui-space-2); border-block-end: 1px solid var(--outline-variant); }
 .step + .step { margin-block-start: var(--ui-space-2); }
 .step > strong { min-inline-size: 2.5rem; color: var(--on-surface-variant); font-size: var(--ui-text-caption); }
 .step kbd {
