@@ -7,8 +7,12 @@ let capture = false;
 let waitingEnd = false;
 let routeProblem = "";
 let busy = false;
+let loadingSave = false;
 let stale = false;
 let searchVersion = 0;
+let searchPending = false;
+let searchError = null;
+let lastSearch = null;
 let resultKeys = [];
 let selectionTimer;
 let checkPending = false;
@@ -30,6 +34,7 @@ async function request(action, values = {}, route = "api/navigator") {
   const response = await MaterialUI.request(route, {
     method: "POST",
     headers: {"Content-Type": "application/json"},
+    signal: action === "search" ? AbortSignal.timeout(10000) : undefined,
     body: JSON.stringify({action, page: view?.page, revision: view?.revision, session, ...values}),
   });
   return MaterialUI.readJSON(response);
@@ -48,29 +53,47 @@ function applyStatus(status) {
   byId("status").dataset.tone = status.writable ? "success" : "warning";
   byId("status-icon").textContent = status.writable ? "check_circle" : "lock";
   byId("status-title").textContent = status.writable ? "存档可写" : "存档只读";
-  byId("reason").textContent = status.reason;
-  byId("dialog-reason").textContent = status.reason;
+  byId("reason").textContent = status.writable ? status.reason : MaterialUI.errorSummary(status.reason);
+  const details = byId("dialog-reason");
+  if (details.dataset.reason === status.reason) return;
+  details.dataset.reason = status.reason;
+  if (status.writable) details.textContent = status.reason;
+  else details.replaceChildren(MaterialUI.errorNotice("存档只读", status.reason));
+}
+
+function resultsLocked() {
+  return busy || stale || searchPending || Boolean(searchError);
 }
 
 function updateControls() {
   byId("first").setAttribute("aria-pressed", String(origin === "first"));
   byId("selected").setAttribute("aria-pressed", String(Boolean(origin && origin !== "first")));
   const unavailable = busy || stale || !view?.columns;
+  const locked = resultsLocked();
+  const selectionUnavailable = locked || !view?.columns || !selected;
   const calibration = view?.calibration;
-  byId("first").disabled = unavailable || capture;
-  byId("selected").disabled = unavailable || capture || !selected;
-  byId("target").disabled = unavailable || capture || !selected || !origin;
+  byId("first").disabled = unavailable || locked || capture;
+  byId("selected").disabled = selectionUnavailable || capture;
+  byId("target").disabled = selectionUnavailable || capture || !origin;
   const navigating = Boolean(session) && !capture;
   byId("confirm").disabled = unavailable || !navigating || !waitingEnd || Boolean(routeProblem);
   byId("reset").disabled = busy || capture || (!origin && !navigating) || (navigating && (unavailable || Boolean(routeProblem)));
   byId("reset").dataset.tooltip = navigating ? "从起点重新计数并保留目标。" : "清除已选起点，重新设置导航。";
   byId("stop").disabled = busy || !navigating;
-  byId("direction").disabled = unavailable || !selected || capture || Boolean(calibration?.direction || calibration?.error);
-  byId("wheel").disabled = unavailable || !selected || capture || !calibration?.direction || calibration.ready;
-  byId("record").disabled = unavailable || !selected || !capture;
+  byId("direction").disabled = selectionUnavailable || capture || Boolean(calibration?.direction || calibration?.error);
+  byId("wheel").disabled = selectionUnavailable || capture || !calibration?.direction || calibration.ready;
+  byId("record").disabled = selectionUnavailable || !capture;
   byId("abandon").disabled = busy || !capture;
   byId("reset-calibration").disabled = busy || !view;
   for (const id of ["auto", "game", "copy", "refresh"]) byId(id).disabled = busy;
+  byId("expand-results").disabled = !view || locked;
+  for (const id of ["results", "result-details"]) {
+    const list = byId(id);
+    const disabled = String(locked);
+    if (list.dataset.selectionDisabled === disabled) continue;
+    list.dataset.selectionDisabled = disabled;
+    for (const control of list.querySelectorAll(".select-entry")) control.disabled = locked;
+  }
 }
 
 function drawCalibration() {
@@ -237,9 +260,11 @@ function revealActiveTile() {
 const resultsDialog = byId("results-dialog");
 
 function selectResult(key) {
+  if (resultsLocked()) return;
   const list = byId("results");
-  list.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
   const button = list.querySelector(`[data-key="${CSS.escape(key)}"]`);
+  if (!button) return;
+  list.querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
   button.setAttribute("aria-pressed", "true");
   selected = key;
   if (resultsDialog.open) {
@@ -255,11 +280,13 @@ function selectResult(key) {
 
 function displayResults(list, detailed) {
   const fragment = document.createDocumentFragment();
+  const locked = resultsLocked();
   for (const key of resultKeys) {
     const entry = entries.get(key);
     const row = node("div", undefined, "result");
     const button = node("button", undefined, "select-entry");
     button.dataset.key = key;
+    button.disabled = locked;
     button.setAttribute("aria-pressed", String(key === selected));
     button.append(node("strong", entry.name), node("small", entry.author || "作者未填写"));
     button.append(node("small", entry.car_name || `车辆 ID ${entry.car_id}`), node("small", position(entry)));
@@ -278,11 +305,12 @@ function displayResults(list, detailed) {
 function drawDetails() {
   const summary = byId("result-summary");
   const conditions = node("dl");
-  for (const suffix of ["", "2"]) {
-    const query = byId("query" + suffix).value.trim();
+  const {field, field2, query, query2} = lastSearch || {};
+  for (const [name, queryText] of [[field, query], [field2, query2]]) {
+    const query = queryText?.trim();
     if (query) {
       const pair = node("div");
-      pair.append(node("dt", byId("field" + suffix).value), node("dd", query));
+      pair.append(node("dt", name), node("dd", query));
       conditions.append(pair);
     }
   }
@@ -292,6 +320,7 @@ function drawDetails() {
 }
 
 byId("expand-results").addEventListener("click", () => {
+  if (resultsLocked()) return;
   hideHover();
   drawDetails();
   resultsDialog.showModal();
@@ -306,55 +335,90 @@ resultsDialog.addEventListener("close", () => {
 function drawResults(keys) {
   hideHover();
   resultKeys = keys;
-  if (selected && !keys.includes(selected)) {
-    selected = undefined;
-    drawNeighbours();
-    updateControls();
-  }
   displayResults(byId("results"), false);
   byId("count").textContent = `${keys.length} 个结果`;
-  byId("expand-results").disabled = false;
   if (resultsDialog.open) drawDetails();
 }
 
-async function search() {
-  if (!view) return;
-  const id = ++searchVersion;
-  byId("expand-results").disabled = true;
-  const query = byId("query").value;
-  const query2 = byId("query2").value;
-  try {
-    const {keys} = query.trim() || query2.trim() ? await request("search", {
-      query, query2, field: byId("field").value, field2: byId("field2").value,
-    }) : {keys: [...entries.keys()]};
-    if (id === searchVersion) drawResults(keys);
-  } catch (error) {
-    if (id === searchVersion) notice("搜索失败", "error", MaterialUI.errorDetails("查看错误详情", error.message));
+function showSearchStatus() {
+  for (const id of ["search-status", "dialog-search-status"]) {
+    const status = byId(id);
+    status.hidden = !searchPending && !searchError && !stale;
+    status.dataset.tone = searchError || stale ? "warning" : "";
+    status.replaceChildren();
+    if (searchPending) {
+      status.textContent = loadingSave ? "正在读取存档…" : "正在搜索…";
+    } else if (stale) {
+      status.textContent = "请刷新位置后再选择涂装。";
+    } else if (searchError) {
+      status.append(MaterialUI.errorNotice("搜索失败", searchError,
+        lastSearch ? "当前显示上一次成功的结果。" : "请重试搜索。"));
+      const retry = node("button", "重试搜索", "border ui-action compact");
+      retry.type = "button";
+      retry.addEventListener("click", search);
+      status.append(retry);
+    }
   }
+  updateControls();
+}
+
+async function search() {
+  if (!view || loadingSave || stale) return;
+  const id = ++searchVersion;
+  const query = Object.fromEntries(["query", "query2", "field", "field2"].map(key => [key, byId(key).value]));
+  searchPending = Boolean(query.query.trim() || query.query2.trim());
+  searchError = null;
+  showSearchStatus();
+  try {
+    const {keys} = searchPending ? await request("search", query) : {keys: [...entries.keys()]};
+    if (id !== searchVersion) return;
+    const matching = keys.filter(key => entries.has(key));
+    searchPending = false;
+    lastSearch = query;
+    if (selected && !matching.includes(selected)) {
+      selected = undefined;
+      drawNeighbours();
+    }
+    drawResults(matching);
+  } catch (error) {
+    if (id !== searchVersion) return;
+    searchPending = false;
+    searchError = error;
+  }
+  showSearchStatus();
 }
 
 async function load(action, options, automatic = false) {
   if (busy) return;
-  busy = true;
-  updateControls();
+  busy = loadingSave = true;
+  searchVersion += 1;
+  searchPending = true;
+  searchError = null;
+  showSearchStatus();
+  let loaded = false;
   try {
     const next = await request(action, options);
     const changed = view && next.revision !== view.revision;
     const positionsChanged = view && next.order_revision !== view.order_revision;
-    if (positionsChanged || changed && capture || view?.save !== next.save) {
+    const differentSave = view?.save !== next.save || view?.copy !== next.copy;
+    if (positionsChanged || (changed && capture) || differentSave) {
       clearNavigation();
     }
     view = next;
     stale = false;
     entries = new Map(view.entries.map(entry => [entry.key, entry]));
     positions = new Map(view.entries.map(entry => [entry.column * 2 + entry.row, entry]));
-    if (!entries.has(selected)) selected = undefined;
+    if (differentSave || !entries.has(selected)) selected = undefined;
+    if (differentSave || changed) {
+      lastSearch = null;
+      drawResults([]);
+    }
     byId("source").textContent = view.copy ? "存档副本" : "游戏存档";
     byId("save-path").textContent = view.save;
     applyStatus(view.status);
     drawCalibration();
     drawNeighbours();
-    await search();
+    loaded = true;
     const warnings = view.warning ? [node("p", view.warning)] : [];
     if (positionsChanged) {
       const facts = node("div", undefined, "notice-facts");
@@ -367,8 +431,7 @@ async function load(action, options, automatic = false) {
     else notice();
   } catch (error) {
     stale = true;
-    notice(view ? "位置更新失败" : "存档读取失败", "error",
-      MaterialUI.errorDetails("查看错误详情", error.message));
+    notice("", "error", MaterialUI.errorNotice(view ? "位置更新失败" : "存档读取失败", error));
     if (!view) {
       byId("source").textContent = byId("status-title").textContent = "尚未读取存档";
       byId("sources").open = true;
@@ -376,8 +439,9 @@ async function load(action, options, automatic = false) {
       byId("neighbours").replaceChildren(node("p", "请先选择游戏存档或存档副本。", "ui-empty"));
     }
   } finally {
-    busy = false;
-    updateControls();
+    busy = loadingSave = searchPending = false;
+    if (loaded) search();
+    else showSearchStatus();
   }
 }
 
@@ -411,9 +475,10 @@ async function check() {
   } catch (error) {
     if (checked === view && !busy) {
       stale = true;
-      notice("存档检查失败", "error", node("p", "使用「刷新位置」重试。"),
-        MaterialUI.errorDetails("查看错误详情", error.message));
-      updateControls();
+      searchVersion += 1;
+      searchPending = false;
+      notice("", "error", MaterialUI.errorNotice("存档检查失败", error, "使用「刷新位置」重试。"));
+      showSearchStatus();
     }
   } finally {
     checkPending = false;
@@ -428,7 +493,7 @@ async function choose(copy) {
   try {
     result = await request("pick", {kind: "directory", initial: view?.save || ""}, "api/navigator/pick");
   } catch (error) {
-    notice("选择存档失败", "error", MaterialUI.errorDetails("查看错误详情", error.message));
+    notice("", "error", MaterialUI.errorNotice("选择存档失败", error));
   } finally {
     busy = false;
     updateControls();
@@ -455,7 +520,7 @@ async function command(action, values, after) {
     after?.(result);
     if (session && result.message) showSession(result.message);
   } catch (error) {
-    byId("route").textContent = error.message;
+    byId("route").replaceChildren(MaterialUI.errorNotice("定位操作未完成", error));
   } finally {
     busy = false;
     updateControls();

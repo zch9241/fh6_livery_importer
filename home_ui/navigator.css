@@ -203,7 +203,9 @@ body #results-dialog { --ui-dialog-width: 60rem; padding: 0; }
 #result-summary dl { display: flex; flex-wrap: wrap; gap: var(--ui-space-1) var(--ui-space-4); margin: 0; }
 #result-summary dl > div { display: flex; flex-wrap: wrap; gap: var(--ui-space-1); }
 #result-summary dd { margin: 0; }
-body #results-instructions { margin: 0 var(--ui-space-4) var(--ui-space-3); }
+body .results-guidance { margin: 0 var(--ui-space-4) var(--ui-space-3); }
+.search-status { margin-block: var(--ui-space-2); }
+.search-status button { margin-block-start: var(--ui-space-2); }
 #result-details {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 21rem), 1fr));

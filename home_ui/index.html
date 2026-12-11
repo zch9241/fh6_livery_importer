@@ -215,27 +215,29 @@
     <section id="settings" class="home-view" aria-labelledby="settings-title" hidden>
       <h1 id="settings-title" class="ui-page-title" tabindex="-1">设置</h1>
       <form id="settings-form">
-        <section id="appearance-settings" class="settings-section" aria-labelledby="appearance-title">
-          <h2 id="appearance-title">外观</h2>
-          <p class="muted">主题将在保存设置后应用。</p>
-          <fieldset class="settings-group appearance-options">
-            <legend>主题模式</legend>
-            <div class="mode-list">
-              <label><input type="radio" name="theme_mode" value="system" checked>跟随系统</label>
-              <label><input type="radio" name="theme_mode" value="light">浅色</label>
-              <label><input type="radio" name="theme_mode" value="dark">深色</label>
-            </div>
-          </fieldset>
-          <fieldset class="settings-group appearance-options">
-            <legend>强调色</legend>
-            <div class="theme-colors">
-              <button type="button" id="windows-accent" class="border ui-action" aria-pressed="true">Windows 强调色</button>
-              <div id="preset-colors"></div>
-              <button type="button" id="choose-color" class="border ui-action" aria-haspopup="dialog" aria-controls="color-panel">自定义颜色</button>
-            </div>
-          </fieldset>
-        </section>
-        <div id="settings-fields"></div>
+        <fieldset id="settings-editable" aria-label="可编辑设置">
+          <section id="appearance-settings" class="settings-section" aria-labelledby="appearance-title">
+            <h2 id="appearance-title">外观</h2>
+            <p class="muted">主题将在保存设置后应用。</p>
+            <fieldset class="settings-group appearance-options">
+              <legend>主题模式</legend>
+              <div class="mode-list">
+                <label><input type="radio" name="theme_mode" value="system" checked>跟随系统</label>
+                <label><input type="radio" name="theme_mode" value="light">浅色</label>
+                <label><input type="radio" name="theme_mode" value="dark">深色</label>
+              </div>
+            </fieldset>
+            <fieldset class="settings-group appearance-options">
+              <legend>强调色</legend>
+              <div class="theme-colors">
+                <button type="button" id="windows-accent" class="border ui-action" aria-pressed="true">Windows 强调色</button>
+                <div id="preset-colors"></div>
+                <button type="button" id="choose-color" class="border ui-action" aria-haspopup="dialog" aria-controls="color-panel">自定义颜色</button>
+              </div>
+            </fieldset>
+          </section>
+          <div id="settings-fields"></div>
+        </fieldset>
         <template id="cars-cdn-field">
           <div class="form-field">
             <label for="setting-cars_cdn_url">车型表 CDN 地址</label>
@@ -246,18 +248,20 @@
         </template>
         <div id="settings-message" class="ui-notice" role="status" hidden></div>
         <div class="ui-action-row settings-actions">
-          <button type="submit" class="primary ui-action">保存设置</button>
+          <button id="save-settings" type="submit" class="primary ui-action" disabled>保存设置</button>
           <button id="reload-settings" type="button" class="border ui-action">重新加载</button>
-          <button id="reset-settings" type="button" class="border ui-action">恢复默认值</button>
+          <button id="reset-settings" type="button" class="border ui-action" aria-describedby="reset-settings-hint">恢复默认值</button>
+          <span id="settings-dirty" class="ui-badge" data-tone="warning" role="status" hidden>有未保存的修改</span>
         </div>
+        <p id="reset-settings-hint" class="muted settings-help">恢复默认值会立即保存。</p>
       </form>
     </section>
     <section id="job" aria-labelledby="job-title" hidden>
       <h2 id="job-title" tabindex="-1">批次进度</h2>
-      <ol id="steps" class="steps"></ol>
+      <ol id="steps" class="steps" aria-label="批次阶段"></ol>
       <div class="job-progress">
         <progress id="backup-progress" class="circle" aria-label="全量备份" hidden></progress>
-        <div id="job-status" role="status"></div>
+        <div id="job-status" class="ui-notice" role="status"></div>
       </div>
       <div id="result"></div>
     </section>

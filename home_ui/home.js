@@ -13,6 +13,17 @@ const stages = {
 };
 const stageTones = {unpacked: "", dedupe_pending: "warning", invalid: "error"};
 const phases = {validate: "校验路径", backup: "全量备份", unpack: "解包", dedupe: "精确查重", review: "打开审核"};
+const phaseOrder = {
+  full: ["validate", "backup", "unpack", "dedupe", "review"],
+  unpack: ["validate", "unpack"],
+  dedupe: ["validate", "unpack", "dedupe"],
+  dedupe_existing: ["validate", "dedupe", "review"],
+  open: ["validate", "review"],
+};
+const stepStates = {
+  done: ["check", "已完成"], running: ["", "进行中"], waiting: ["", "未开始"],
+  error: ["error", "失败"], unknown: ["", "进度待确认"],
+};
 const pages = ["landing", "tools", "continue", "batch", "settings", "job", "author", "cache"];
 const modeNav = {full: "full", unpack: "tools", dedupe: "tools", dedupe_existing: "continue", open: "continue"};
 const pageControls = document.querySelectorAll("[data-page]");
@@ -20,9 +31,13 @@ const navControls = byId("workbench-nav").querySelectorAll("button");
 const recentDates = new Intl.DateTimeFormat("zh-CN", {dateStyle: "medium", timeStyle: "short"});
 const batchPathFields = ["source", "staging", "backup", "save"];
 const jobStorage = "fh6-active-job";
-const state = {home: null, page: "landing", mode: null, batch: null, confirmation: null, running: false};
+const state = {home: null, page: "landing", mode: null, batch: null, confirmation: null, running: false, job: null};
+const settingsForm = byId("settings-form");
 let pathCheck = 0;
 let inspectionRequest = 0;
+let settingsSnapshot, settingsBaseline;
+let settingsBusy = false;
+let settingsVersion = 0;
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -53,11 +68,11 @@ const errorTitles = {
 
 function message(id, text, isError = false, title = errorTitles[id]) {
   const element = byId(id);
-  if (text && isError) element.replaceChildren(MaterialUI.errorDetails(title, text));
-  else if (element.textContent !== (text || "")) element.textContent = text || "";
+  if (text && isError) element.replaceChildren(MaterialUI.errorNotice(title, text));
+  else if (element.childElementCount || element.textContent !== (text || "")) element.textContent = text || "";
   element.hidden = !text;
-  element.classList.toggle("message-error", isError);
-  if (id === "settings-message") element.dataset.tone = text && !isError ? "success" : "";
+  element.classList.toggle("message-error", Boolean(text) && isError);
+  delete element.dataset.tone;
 }
 
 function readPath(input) {
@@ -73,8 +88,9 @@ function details(values) {
   return list;
 }
 
-async function api(route, data) {
-  const response = await MaterialUI.request("api/" + route, data === undefined ? {} : {
+async function api(route, data, options = {}) {
+  const response = await MaterialUI.request("api/" + route, data === undefined ? options : {
+    ...options,
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data),
   });
   return MaterialUI.readJSON(response);
@@ -95,8 +111,9 @@ function updateNavigation() {
     if ((control.dataset.page || "landing") === active) control.setAttribute("aria-current", "page");
     else control.removeAttribute("aria-current");
   }
-  for (const control of pageControls) control.disabled = running || !home;
-  byId("home").disabled = running || !home;
+  const locked = running || settingsBusy || !home;
+  for (const control of pageControls) control.disabled = locked;
+  byId("home").disabled = locked;
 }
 
 function pathField(id, label, kind, errorId, help) {
@@ -119,19 +136,23 @@ function pathField(id, label, kind, errorId, help) {
   }
   input.addEventListener("input", () => fieldError(id, ""));
   const browse = button("浏览…", async () => {
+    const page = state.page;
+    const version = settingsVersion;
+    const value = input.value;
+    const isCurrent = () => state.page === page && !state.running && (page !== "settings" || version === settingsVersion);
     browse.disabled = true;
     try {
       const result = await api("pick", {kind, initial: readPath(input)});
-      if (result.path) {
+      if (result.path && isCurrent() && input.value === value) {
         input.value = result.path;
         input.dispatchEvent(new Event("input", {bubbles: true}));
         if (id === "manifest") await inspect();
       }
     } catch (failure) {
-      message(errorId, failure.message, true, "无法选择" + label);
+      if (isCurrent()) message(errorId, failure, true, "无法选择" + label);
     } finally {
       browse.disabled = false;
-      input.focus();
+      if (isCurrent()) input.focus();
     }
   });
   browse.classList.add("ui-action");
@@ -147,15 +168,15 @@ function fieldError(id, text) {
   if (!input || !byId(id + "-field-error")) return false;
   const error = byId(id + "-field-error");
   error.replaceChildren();
-  if (text) error.append(MaterialUI.errorDetails((input.labels?.[0]?.textContent || "路径") + "校验失败", text));
+  if (text) error.append(MaterialUI.errorNotice((input.labels?.[0]?.textContent || "路径") + "校验失败", text));
   error.hidden = !text;
   input.setAttribute("aria-invalid", String(Boolean(text)));
   return true;
 }
 
 function batchError(error) {
-  const attached = error.field && !byId(error.field)?.closest("[hidden]") && fieldError(error.field, error.message);
-  message("batch-error", attached ? "" : error.message, true);
+  const attached = error.field && !byId(error.field)?.closest("[hidden]") && fieldError(error.field, error);
+  message("batch-error", attached ? "" : error, true);
   if (attached) byId(error.field).focus();
 }
 
@@ -381,10 +402,10 @@ async function inspect() {
   } catch (error) {
     if (!isCurrent()) return;
     if (error.field) {
-      fieldError("manifest", error.message);
+      fieldError("manifest", error);
       input.focus();
     } else {
-      message("manifest-error", error.message, true);
+      message("manifest-error", error, true);
       byId("manifest-error").focus();
     }
   } finally {
@@ -506,46 +527,110 @@ function buildSettingsForm() {
   }
 }
 
-function showSettings() {
-  const {values} = state.home.settings;
+function showSettings(snapshot = state.home.settings) {
+  settingsSnapshot = snapshot;
+  const {values} = snapshot;
   byId("setting-cars_cdn_url").value = values.cars_cdn_url ?? "";
   for (const [field] of [...settingsPaths, ...settingsNumbers]) byId("setting-" + field).value = values[field] ?? "";
   byId("setting-save_is_copy").checked = values.save_is_copy;
-  const mode = byId("settings-form").elements.navigation_mode;
+  const mode = settingsForm.elements.navigation_mode;
   mode.value = values.simulated_navigation ? "simulated" : "listen";
   [...mode].find(input => input.checked).dispatchEvent(new Event("change", {bubbles: true}));
   AppearanceSettings.load(values);
+  settingsBaseline = JSON.stringify(settingsDraft());
+  updateSettingsActions();
+}
+
+function settingsDraft() {
+  const values = {
+    save_is_copy: byId("setting-save_is_copy").checked,
+    simulated_navigation: settingsForm.elements.navigation_mode.value === "simulated",
+    ...AppearanceSettings.values(),
+    cars_cdn_url: byId("setting-cars_cdn_url").value.trim() || null,
+  };
+  for (const [field] of settingsPaths) {
+    const path = readPath(byId("setting-" + field));
+    if (path || !["staging_root", "backup_root"].includes(field)) values[field] = path || null;
+  }
+  for (const [field] of settingsNumbers) {
+    const input = byId("setting-" + field);
+    values[field] = input.disabled ? settingsSnapshot.values[field] : input.valueAsNumber;
+  }
+  return values;
+}
+
+function settingsDirty() {
+  return Boolean(settingsBaseline) && JSON.stringify(settingsDraft()) !== settingsBaseline;
+}
+
+function updateSettingsActions() {
+  const dirty = settingsDirty();
+  byId("save-settings").disabled = settingsBusy || !dirty;
+  byId("settings-dirty").hidden = !dirty;
+}
+
+function lockSettings(busy) {
+  settingsBusy = busy;
+  if (busy) settingsVersion += 1;
+  for (const id of ["settings-editable", "reload-settings", "reset-settings"]) byId(id).disabled = busy;
+  settingsForm.setAttribute("aria-busy", String(busy));
+  updateSettingsActions();
+  updateNavigation();
+}
+
+function leaveSettings() {
+  if (state.page !== "settings") return true;
+  if (settingsBusy || (settingsDirty() && !window.confirm("放弃未保存的设置并离开？"))) return false;
+  settingsVersion += 1;
+  return true;
 }
 
 async function saveSettings(reset = false) {
-  const payload = {revision: state.home.settings.revision, reset};
-  if (!reset) {
-    payload.values = {save_is_copy: byId("setting-save_is_copy").checked,
-      simulated_navigation: byId("settings-form").elements.navigation_mode.value === "simulated"};
-    Object.assign(payload.values, AppearanceSettings.values());
-    payload.values.cars_cdn_url = byId("setting-cars_cdn_url").value.trim() || null;
-    for (const [field] of settingsPaths) {
-      const input = readPath(byId("setting-" + field));
-      if (input || !["staging_root", "backup_root"].includes(field)) payload.values[field] = input || null;
-    }
-    for (const [field] of settingsNumbers) {
-      const input = byId("setting-" + field);
-      payload.values[field] = input.disabled ? state.home.settings.values[field] : input.valueAsNumber;
-    }
-  }
-  const form = byId("settings-form");
-  const controls = [...form.querySelectorAll("button")];
-  controls.forEach(control => control.disabled = true);
+  if (settingsBusy || !settingsSnapshot || (!reset && !settingsDirty())) return;
+  if (reset && settingsDirty() && !window.confirm("放弃未保存的修改并恢复默认值？默认设置会立即保存。")) return;
+  const payload = {revision: settingsSnapshot.revision, reset};
+  if (!reset) payload.values = settingsDraft();
+  const savedMessage = reset ? "已恢复并保存默认设置。" : "设置已保存。";
+  lockSettings(true);
+  message("settings-message", reset ? "正在恢复默认设置…" : "正在保存设置…");
   try {
-    state.home.settings = await api("settings", payload);
-    await MaterialUI.refreshAppearance();
-    showSettings();
-    message("settings-message", reset ? "已恢复默认设置。" : "设置已保存。");
-    await refreshHome();
-  } catch (error) {
-    message("settings-message", error.message, true);
+    const saved = await api("settings", payload).catch(error => {
+      message("settings-message", error, true);
+      return null;
+    });
+    if (!saved) return;
+
+    state.home.settings = saved;
+    showSettings(saved);
+    MaterialUI.refreshAppearance();
+    message("settings-message", savedMessage);
+    const status = byId("settings-message");
+    status.dataset.tone = "success";
+    try {
+      await refreshHome({signal: AbortSignal.timeout(10000)});
+    } catch (error) {
+      status.dataset.tone = "warning";
+      status.append(node("p", "概览数据未能更新。请从概览重新加载。"), MaterialUI.errorTechnical(error));
+    }
   } finally {
-    controls.forEach(control => control.disabled = false);
+    lockSettings(false);
+  }
+}
+
+async function reloadSettings() {
+  if (settingsBusy || (settingsDirty() && !window.confirm("放弃未保存的修改并重新加载设置？"))) return;
+  lockSettings(true);
+  message("settings-message", "正在加载设置…");
+  try {
+    await refreshHome();
+    showSettings();
+    MaterialUI.refreshAppearance();
+    message("settings-message", "设置已加载。");
+    byId("settings-message").dataset.tone = "success";
+  } catch (error) {
+    message("settings-message", error, true, "设置加载失败");
+  } finally {
+    lockSettings(false);
   }
 }
 
@@ -557,29 +642,31 @@ function historyLink(url, view) {
 function showJob(job, view) {
   const active = job.status === "running";
   state.mode = job.mode;
-  state.running = active;
   if (state.page !== "job") show("job");
   else updateNavigation();
   const progress = job.progress || {};
   byId("backup-progress").hidden = !active || job.phase !== "backup";
-  const order = {
-    full: ["validate", "backup", "unpack", "dedupe", "review"],
-    unpack: ["validate", "unpack"],
-    dedupe: ["validate", "unpack", "dedupe"],
-    dedupe_existing: ["validate", "dedupe", "review"],
-    open: ["validate", "review"],
-  }[job.mode] || ["validate"];
+  const order = phaseOrder[job.mode] || [];
   const index = order.indexOf(job.phase);
   byId("steps").replaceChildren(...order.map((phase, position) => {
-    const step = node("li", phases[phase]);
-    if (position === index && active) step.setAttribute("aria-current", "step");
+    const step = node("li");
+    let status = position < index ? "done" : "waiting";
+    if (position === index) {
+      status = active ? "running" : ["done", "error"].includes(job.status) ? job.status : "unknown";
+      if (status === "running" || status === "unknown") step.setAttribute("aria-current", "step");
+    }
+    step.dataset.state = status;
+    const [glyph, label] = stepStates[status];
+    const marker = node("span", glyph, glyph ? "job-step-marker ui-icon" : "job-step-marker");
+    marker.setAttribute("aria-hidden", "true");
+    step.append(marker, node("span", phases[phase]), node("span", label, "job-step-status"));
     return step;
   }));
   const panel = byId("result");
   panel.replaceChildren();
   if (active) {
     const status = byId("job-status");
-    message("job-status", phases[job.phase] + "…");
+    message("job-status", (phases[job.phase] || "正在处理批次") + "…");
     const facts = node("div", undefined, "job-facts muted");
     if (progress.count !== undefined) {
       facts.append(node("span", `已处理 ${progress.count} / ${progress.total} ${job.phase === "backup" ? "个文件" : "份候选"}`));
@@ -592,9 +679,9 @@ function showJob(job, view) {
     return;
   }
 
-  jobStorageAccess("clear");
+  if (job.status !== "done" && job.status !== "error") return;
   if (job.status === "error") {
-    message("job-status", job.error, true, phases[job.phase] + "失败");
+    message("job-status", job.error, true, phases[job.phase] ? phases[job.phase] + "失败" : "批次任务失败");
     if (job.manifest) panel.append(details([["批次清单", job.manifest]]), continueLink(job.manifest));
     else if (job.batch) panel.append(details([["批次位置", job.batch]]));
     return;
@@ -607,6 +694,7 @@ function showJob(job, view) {
     return;
   }
   message("job-status", errors.length && !result.candidate_count ? "没有可用的候选涂装。" : "批次任务已完成。");
+  byId("job-status").dataset.tone = errors.length || result.warning ? "warning" : "success";
   panel.append(details([
     ["批次清单", result.manifest], ["已处理压缩包", result.archives_scanned],
     ["暂存候选", result.candidate_count], ["查重后保留", result.retained], ["处理错误", errors.length],
@@ -638,52 +726,160 @@ function continueLink(manifest) {
   return link("继续此批次", "?" + new URLSearchParams({manifest}));
 }
 
-async function pollJob(id, view) {
-  try {
-    const job = await api("job/" + id);
-    showJob(job, view);
-    if (job.status === "running") setTimeout(() => pollJob(id, view), 450);
-  } catch (error) {
-    byId("backup-progress").hidden = true;
-    message("job-status", error.message, true, "读取批次进度失败");
-    byId("result").replaceChildren(button("重试读取进度", () => pollJob(id, view)));
-    state.running = false;
-    updateNavigation();
-  }
-}
-
 function jobStorageAccess(action, value) {
   try {
     if (action === "read") return sessionStorage.getItem(jobStorage);
     if (action === "save") sessionStorage.setItem(jobStorage, value);
     else sessionStorage.removeItem(jobStorage);
   } catch (error) {
-    message("storage-warning", "浏览器限制了本页的会话存储，刷新后可能无法自动找回任务进度。\n" + error.message,
-      true, "任务进度记录不可用");
+    const warning = byId("storage-warning");
+    warning.hidden = false;
+    warning.dataset.tone = "warning";
+    warning.replaceChildren(MaterialUI.errorNotice("任务进度记录不可用", error,
+      "浏览器限制了会话存储。刷新前请记下任务进度。"));
   }
 }
 
-async function startJob(request, view) {
-  if (!request || state.running) return;
+function trackJob(context, starting) {
+  const task = {context, reading: false, timer: null};
+  state.job = task;
   state.running = true;
-  updateNavigation();
-  const page = state.page;
-  jobStorageAccess("save", JSON.stringify({id: request.id, view}));
-  try {
-    const job = await api("start", request);
-    showJob(job, view);
-    if (job.status === "running") pollJob(job.id, view);
-  } catch (error) {
-    state.running = false;
-    updateNavigation();
-    jobStorageAccess("clear");
-    if (page === "batch") batchError(error);
-    else message("manifest-error", error.message, true);
+  if (context.mode === "author") {
+    if (state.page !== "author") restoreAuthorPage(context);
+    toolBusy("author", true);
+    toolDialog.close();
+    message("author-status", starting ? "正在提交作者任务…" : "正在读取作者任务进度…");
+    byId("author-status").focus();
+  } else {
+    showJob({mode: context.mode, phase: context.phase, status: "pending"}, context.view);
+    message("job-status", starting ? "正在提交批次任务…" : "正在读取批次任务进度…");
+  }
+  jobStorageAccess("save", JSON.stringify(context));
+  return task;
+}
+
+function stopTrackingJob(task) {
+  clearTimeout(task.timer);
+  state.job = null;
+  jobStorageAccess("clear");
+}
+
+async function requestJob(route, id, data) {
+  const job = await api(route, data, {cache: "no-store", signal: AbortSignal.timeout(10000)});
+  if (job.id !== id || !["running", "done", "error"].includes(job.status) || (job.status === "done" && !job.result)) {
+    throw new Error("响应缺少所请求的任务状态。");
+  }
+  return job;
+}
+
+function receiveJob(task, job) {
+  if (state.job !== task) return;
+  const {context} = task;
+  const active = job.status === "running";
+  if (active && (context.mode !== job.mode || context.phase !== job.phase
+      || (job.manifest && context.manifest !== job.manifest) || (job.batch && context.batch !== job.batch))) {
+    context.mode = job.mode;
+    context.phase = job.phase;
+    context.manifest = job.manifest || context.manifest;
+    context.batch = job.batch || context.batch;
+    jobStorageAccess("save", JSON.stringify(context));
+  }
+  if (!active) stopTrackingJob(task);
+  if (context.mode === "author") {
+    if (active) showAuthorJob(context, job);
+    else finishAuthorJob(context, job);
+  } else {
+    state.running = active;
+    showJob({...job, manifest: job.manifest || context.manifest, batch: job.batch || context.batch}, context.view);
+  }
+  if (active) task.timer = setTimeout(() => pollJob(task), 450);
+}
+
+function jobReadProblem(task, error) {
+  const {context} = task;
+  const author = context.mode === "author";
+  const missing = error.status === 404;
+  if (missing) {
+    stopTrackingJob(task);
+    if (author) {
+      clearAuthorSave();
+      toolBusy("author", false);
+    } else state.running = false;
+  }
+  if (author) byId("author-progress").hidden = true;
+  else showJob({mode: context.mode, phase: context.phase, status: "unknown"}, context.view);
+
+  const recovery = author ? "请重新读取所选存档，核对当前作者字段。" : "请在批次记录中核对上次处理结果。";
+  const afterRestart = author ? "若导入器已重启，请从新首页打开作者工具核对存档。" : "若导入器已重启，请从新首页打开批次记录核对结果。";
+  const status = byId(author ? "author-status" : "job-status");
+  status.hidden = false;
+  status.classList.remove("message-error");
+  status.dataset.tone = "warning";
+  const reason = MaterialUI.errorSummary(error) || "暂时无法读取导入器的任务状态。";
+  status.replaceChildren(node("strong", missing ? "任务状态无法恢复" : "任务进度待确认"),
+    node("p", missing ? recovery : reason + "请重试读取进度。"));
+  if (!missing) status.append(node("p", afterRestart));
+  status.append(MaterialUI.errorTechnical(error));
+  const actions = author ? status : byId("result");
+  if (!missing) {
+    actions.append(button("重试读取进度", () => pollJob(task), "border ui-action"));
+  } else if (!author) {
+    if (context.manifest) actions.append(continueLink(context.manifest));
+    else actions.append(button("查看批次记录", () => { show("continue"); loadHome(); }, "border ui-action"));
+    if (context.batch && !context.manifest) actions.prepend(details([["批次位置", context.batch]]));
   }
 }
 
-async function refreshHome() {
-  state.home = await api("home");
+async function pollJob(task) {
+  if (state.job !== task || task.reading) return;
+  clearTimeout(task.timer);
+  task.reading = true;
+  const retry = (task.context.mode === "author" ? byId("author-status") : byId("result")).querySelector("button");
+  if (retry) retry.disabled = true;
+  let job;
+  try {
+    job = await requestJob("job/" + encodeURIComponent(task.context.id), task.context.id);
+  } catch (error) {
+    if (state.job === task) jobReadProblem(task, error);
+  } finally {
+    task.reading = false;
+  }
+  if (job) receiveJob(task, job);
+}
+
+async function submitJob(context, request) {
+  if (state.running) return;
+  const page = state.page;
+  const task = trackJob(context, true);
+  let job;
+  try {
+    job = await requestJob(context.mode === "author" ? "author/start" : "start", context.id, request);
+  } catch (error) {
+    if (state.job !== task) return;
+    if (error.kind === "server" && [400, 403, 409].includes(error.status)) {
+      stopTrackingJob(task);
+      if (context.mode === "author") finishAuthorJob(context, {status: "error", error});
+      else {
+        state.running = false;
+        show(page);
+        if (page === "batch") batchError(error);
+        else message("manifest-error", error, true);
+      }
+    } else {
+      // The reply can be lost after the launcher has accepted the job.
+      await pollJob(task);
+    }
+    return;
+  }
+  receiveJob(task, job);
+}
+
+function startJob(request, view) {
+  if (request) return submitJob({id: request.id, mode: request.mode, manifest: request.manifest, view}, request);
+}
+
+async function refreshHome(options) {
+  state.home = await api("home", undefined, options);
   message("warning", state.home.settings.warning, true);
   message("recent-status", "");
   byId("load-error-panel").hidden = true;
@@ -702,7 +898,7 @@ async function loadHome() {
     return true;
   } catch (error) {
     message("recent-status", "");
-    message("load-error", error.message, true);
+    message("load-error", error, true);
     byId("load-error-panel").hidden = false;
     return false;
   } finally {
@@ -714,7 +910,7 @@ for (const control of pageControls) {
   control.disabled = true;
   control.addEventListener("click", () => {
     const page = control.dataset.page;
-    if (page === state.page) return;
+    if (page === state.page || !leaveSettings()) return;
     if (page in titles) selectMode(page);
     else {
       show(page);
@@ -749,20 +945,16 @@ byId("detected-save").addEventListener("change", event => {
   invalidatePreview();
 });
 byId("start").addEventListener("click", () => startJob(state.confirmation));
-byId("settings-form").addEventListener("submit", event => { event.preventDefault(); saveSettings(); });
+settingsForm.addEventListener("input", updateSettingsActions);
+settingsForm.addEventListener("change", updateSettingsActions);
+settingsForm.addEventListener("submit", event => { event.preventDefault(); saveSettings(); });
 byId("reset-settings").addEventListener("click", () => saveSettings(true));
-byId("reload-settings").addEventListener("click", async () => {
-  try {
-    await refreshHome();
-    showSettings();
-    message("settings-message", "设置已加载。");
-  } catch (error) {
-    message("settings-message", error.message, true);
-  }
+byId("reload-settings").addEventListener("click", reloadSettings);
+window.addEventListener("beforeunload", event => {
+  if (state.page === "settings" && settingsDirty()) event.preventDefault();
 });
 byId("home").addEventListener("click", () => {
-  if (state.page === "landing") return;
-  jobStorageAccess("clear");
+  if (state.page === "landing" || !leaveSettings()) return;
   if (location.search) history.replaceState(null, "", location.pathname);
   show("landing");
   loadHome();
@@ -782,10 +974,7 @@ async function init() {
       message("storage-warning", "上次保存的任务记录无效。\n" + error.message, true, "无法恢复任务进度");
       return;
     }
-    const {id, view} = saved;
-    state.running = true;
-    show("job");
-    pollJob(id, view);
+    pollJob(trackJob(saved, false));
   } else if (manifest) {
     show("continue");
     byId("manifest").value = manifest;

@@ -57,7 +57,7 @@ const fullPreview = document.querySelector("#full-preview");
 const fullPreviewTitle = document.querySelector("#full-preview-title");
 const fullImage = fullPreview.querySelector("img");
 let hoverTimer;
-const {withHelp, errorDetails} = MaterialUI;
+const {withHelp, errorDetails, errorNotice} = MaterialUI;
 
 function node(tag, text, className) {
   const element = document.createElement(tag);
@@ -203,7 +203,8 @@ function candidateBadge(item) {
 function reviewWarning(title, ...details) {
   const warning = node("div", null, "ui-notice review-warning");
   warning.dataset.tone = "warning";
-  warning.append(node("strong", title), ...details);
+  if (title) warning.append(node("strong", title));
+  warning.append(...details);
   return warning;
 }
 
@@ -1052,7 +1053,7 @@ function renderGameLocations(locations) {
   }
   section.append(controls);
   if (locations.error) {
-    section.append(errorDetails("游戏内位置计算失败", locations.error));
+    section.append(errorNotice("游戏内位置计算失败", locations.error));
     return section;
   }
 
@@ -1077,7 +1078,7 @@ function renderGameLocations(locations) {
     section.append(node("p", "可在游戏中手动删除旧版。删除后把指针移回第 1 列上排，并确认位置已更新。", "subtle"));
   }
   const status = node("div", null, "location-status");
-  if (state.locationNotice?.error) status.append(errorDetails("自动定位失败", state.locationNotice.text));
+  if (state.locationNotice?.error) status.append(errorNotice("自动定位失败", state.locationNotice.error));
   else status.textContent = state.locationNotice?.text || "";
   status.id = "location-status";
   status.setAttribute("role", "status");
@@ -1180,7 +1181,7 @@ async function refreshLocations(manual = false) {
     if (justFinished) state.locationNotice = null;
   } catch (error) {
     if (!manual || state.report !== report) return;
-    state.locationNotice = {error: true, text: error.message};
+    state.locationNotice = {error};
   } finally {
     locationsLoading = false;
   }
@@ -1269,7 +1270,7 @@ function renderImport() {
       pending.append(conditions);
     }
     if (blocked) {
-      const blocker = reviewWarning("写入暂停", node("p", blocked));
+      const blocker = reviewWarning(null, errorNotice("无法写入存档", blocked));
       blocker.id = "write-blocker";
       pending.append(blocker);
     }
@@ -1302,7 +1303,7 @@ function renderImport() {
   } else if (queue.length) {
     backups.append(node("p", "首次写入前将创建全量备份。", "subtle"));
   } else backups.append(node("p", "暂无全量备份记录", "subtle"));
-  if (restore.blocked) backups.append(reviewWarning("恢复操作暂停", node("p", restore.blocked)));
+    if (restore.blocked) backups.append(reviewWarning(null, errorNotice("恢复操作暂停", restore.blocked)));
   const backupActions = node("div", null, "ui-action-row");
   if (restore.pending) {
     const disabled = state.busy || Boolean(restore.blocked);
@@ -1533,6 +1534,7 @@ async function requestReview(choice) {
   }
   notice.textContent = "";
   notice.className = "";
+  delete notice.dataset.tone;
   state.locationNotice = null;
   if (locating) document.querySelector("#location-status")?.replaceChildren("正在准备定位…");
   let failure;
@@ -1575,8 +1577,10 @@ async function requestReview(choice) {
     advance = previousPhase === "save" && report.phase === "save" && state.filter === "review"
       && choice?.candidate_id === state.id && ["approve", "skip", "remove"].includes(choice?.action);
     if (report.import_notice) {
+      notice.className = "ui-notice";
+      notice.dataset.tone = report.import_notice.error ? "error" : "success";
       if (report.import_notice.error) {
-        notice.append(node("strong", "操作未完成"), errorDetails("查看失败详情", report.import_notice.text));
+        notice.append(errorNotice("操作未完成", report.import_notice.text));
       } else notice.textContent = report.import_notice.text;
       const details = report.import_notice.file_changes;
       if (details) notice.append(changesButton("查看本次文件变更", details.target, details.changes));
@@ -1600,9 +1604,14 @@ async function requestReview(choice) {
     }
   } catch (error) {
     if (locating) {
-      state.locationNotice = {text: error.message, error: true};
+      state.locationNotice = {error};
     } else {
-      failure = errorDetails(comparing ? "比较存档与备份失败" : choice ? "审核操作失败" : "审核批次读取失败", error.message);
+      const title = comparing ? "比较存档与备份失败" : choice ? "审核操作失败" : "审核批次读取失败";
+      const guidance = !comparing && choice && ["connection", "response"].includes(error.kind)
+        ? "请先刷新审核，核对上一次操作的结果。" : undefined;
+      failure = errorNotice(title, error, guidance);
+      notice.className = "ui-notice";
+      notice.dataset.tone = "error";
       notice.replaceChildren(failure);
     }
   } finally {
@@ -1622,7 +1631,7 @@ async function requestReview(choice) {
       }
     }
     presentDialog?.();
-    if (failure && batchDialog.open) batchDialog.prepend(failure);
+    if (failure && batchDialog.open) batchDialog.prepend(failure.cloneNode(true));
     if (!choice && historyView && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }
 }

@@ -1,6 +1,6 @@
 "use strict";
 
-const authorView = {entered: false, session: null, request: 0, data: null, selected: null, page: 0};
+const authorView = {entered: false, session: null, request: 0, detailRequest: 0, data: null, selected: null, page: 0};
 const cacheView = {request: 0, data: null, selected: {backup: new Set(), staging: new Set()}};
 const toolDialog = byId("tool-dialog");
 const pageSize = 75;
@@ -61,12 +61,15 @@ function authorLabel(name) {
   return name === "" ? "（空）" : (name ?? "无法读取");
 }
 
-async function loadSavedLiveries(preserve = true, success = "", failure = false) {
+async function loadSavedLiveries(outcome = "", failed = false) {
   const request = ++authorView.request;
-  const selection = preserve ? authorView.selected?.directory : null;
+  const selection = authorView.selected?.id;
   const inputs = authorInputs();
+  const panel = byId("author-list-panel");
   const submit = byId("author-form").querySelector("button[type='submit']");
   submit.disabled = true;
+  panel.inert = true;
+  selectLivery(null);
   fieldError("author-save", "");
   message("author-status", "正在读取存档涂装…");
   try {
@@ -77,51 +80,62 @@ async function loadSavedLiveries(preserve = true, success = "", failure = false)
       throw new Error("当前存档版本已变化，请重新读取并备份存档。");
     }
     authorView.data = result;
-    byId("author-list-panel").hidden = false;
+    panel.hidden = false;
     const location = byId("author-location");
     const backup = node("details");
     backup.open = Boolean(location.querySelector("details[open]"));
     backup.append(node("summary", "本次全量备份清单"), node("p", authorView.session.backup_manifest));
     location.replaceChildren(details([["实际存档路径", result.save_root], ["账号目录", inputs.save_copy ? null : result.account]]), backup);
     message("author-car-error", result.car_error, true);
-    let currentMessage = result.error || success;
+    let currentMessage = result.error || outcome;
     if (result.recovery) {
       currentMessage = result.recovery.phase === "done"
         ? "已完成上次中断的作者操作。" : "上次作者操作已中止，原涂装已保留。";
     }
-    message("author-status", currentMessage, Boolean(result.error) || (failure && !result.recovery));
-    const row = result.rows.find(item => item.directory === selection && item.id);
-    selectLivery(row || null);
-    renderLiveries();
+    message("author-status", currentMessage, Boolean(result.error) || (failed && !result.recovery));
+    renderLiveries(selection);
   } catch (error) {
     if (request !== authorView.request) return;
-    byId("author-list-panel").hidden = true;
-    if (error.field === "save") {
-      fieldError("author-save", error.message);
+    authorView.data = null;
+    panel.hidden = true;
+    if (outcome) {
+      message("author-status", outcome, failed);
+      const status = byId("author-status");
+      if (!failed) status.dataset.tone = "warning";
+      status.append(MaterialUI.errorNotice("无法刷新存档涂装", error));
+    } else if (error.field === "save") {
+      fieldError("author-save", error);
       message("author-status", "");
       byId("author-save").focus();
     } else {
-      message("author-status", error.message, true);
+      message("author-status", error, true);
     }
   } finally {
-    if (request === authorView.request) submit.disabled = false;
+    if (request === authorView.request) {
+      submit.disabled = false;
+      panel.inert = state.running;
+    }
   }
 }
 
 async function selectLivery(row) {
+  const request = ++authorView.detailRequest;
   authorView.selected = row;
   byId("author-selection").hidden = !row;
   byId("author-change").disabled = true;
   byId("author-undo").hidden = true;
   byId("author-undo").disabled = true;
   message("author-selected-error", "");
-  if (!row) return;
+  if (!row) {
+    byId("author-selected").replaceChildren();
+    return;
+  }
   byId("author-selected").replaceChildren(node("h2", liveryLabel(row.name)), details([
     ["车型", carLabel(row)], ["作者", authorLabel(row.author)], ["目录", row.directory],
   ]));
   try {
     const detail = await api("author/detail", {...authorInputs(), target: row.id});
-    if (authorView.selected !== row) return;
+    if (request !== authorView.detailRequest) return;
     const errors = Object.entries(detail.errors)
       .filter(([field]) => field !== "thumbnail" && field !== "author")
       .map(([field, error]) => `${field}（${error}）`);
@@ -130,11 +144,11 @@ async function selectLivery(row) {
     byId("author-undo").disabled = !detail.editable;
     message("author-selected-error", errors.join("\n"), true);
   } catch (error) {
-    if (authorView.selected === row) message("author-selected-error", error.message, true);
+    if (request === authorView.detailRequest) message("author-selected-error", error, true);
   }
 }
 
-function renderLiveries() {
+function renderLiveries(selection = authorView.selected?.id) {
   if (!authorView.data) return;
   const query = byId("author-filter").value.trim().toLocaleLowerCase();
   const errorsOnly = byId("author-errors-only").checked;
@@ -142,8 +156,11 @@ function renderLiveries() {
     (!errorsOnly || row.author_issues.length) && [row.name, row.car, row.carid, row.author, row.directory]
       .some(value => String(value ?? "").toLocaleLowerCase().includes(query)));
   const total = Math.max(1, Math.ceil(rows.length / pageSize));
-  authorView.page = Math.min(authorView.page, total - 1);
+  authorView.page = Math.max(0, Math.min(authorView.page, total - 1));
   const start = authorView.page * pageSize;
+  const visible = rows.slice(start, start + pageSize);
+  const selected = visible.find(row => row.id && row.id === selection) || null;
+  if (selected !== authorView.selected) selectLivery(selected);
   byId("author-count").textContent = rows.length
     ? `共 ${rows.length} 条涂装${total > 1 ? `（第 ${authorView.page + 1} / ${total} 页）` : ""}`
     : authorView.data.rows.length ? "无匹配涂装" : "存档没有涂装";
@@ -152,7 +169,7 @@ function renderLiveries() {
   byId("author-next").disabled = authorView.page + 1 === total;
   const list = byId("author-rows");
   list.replaceChildren();
-  for (const row of rows.slice(start, start + pageSize)) {
+  for (const row of visible) {
     const item = node("li", undefined, "tool-row");
     const caption = node("label", undefined, "tool-choice");
     const radio = node("input");
@@ -210,13 +227,13 @@ async function showLiveryMetadata(row, origin) {
     const issues = Object.entries(errors).filter(([key, reason]) => key !== "thumbnail" && reason);
     if (issues.length) body.append(MaterialUI.errorDetails("元数据读取异常", issues.map(([key, reason]) => `${key}：${reason}`).join("\n")));
   } catch (error) {
-    status.replaceChildren(MaterialUI.errorDetails("涂装元数据读取失败", error.message));
+    status.replaceChildren(MaterialUI.errorNotice("涂装元数据读取失败", error));
   }
 }
 
 async function chooseSaveAuthor() {
   const row = authorView.selected;
-  if (!row) return;
+  if (!row || state.running || byId("author-change").disabled) return;
   const body = toolDialogBody("选择作者身份", "取消", byId("author-change"));
   const status = node("div", "正在读取存档作者…");
   status.setAttribute("role", "status");
@@ -245,7 +262,7 @@ async function chooseSaveAuthor() {
     body.append(actions);
     body.querySelector("input[type='search']")?.focus();
   } catch (error) {
-    status.replaceChildren(MaterialUI.errorDetails("存档作者列表读取失败", error.message));
+    status.replaceChildren(MaterialUI.errorNotice("存档作者列表读取失败", error));
   }
 }
 
@@ -259,8 +276,8 @@ function authorValues(title, values) {
 }
 
 async function previewAuthor(row, action, author) {
-  if (!row) return;
   const undo = action === "undo";
+  if (!row || row !== authorView.selected || state.running || byId(undo ? "author-undo" : "author-change").disabled) return;
   const body = toolDialogBody(undo ? "撤销作者修改预览" : "作者修改预览", "取消",
     byId(undo ? "author-undo" : "author-change"));
   const status = node("div", "正在校验涂装和作者身份…");
@@ -289,69 +306,64 @@ async function previewAuthor(row, action, author) {
       () => runAuthor({...inputs, id: plan.id, token: plan.token}), "primary"));
     body.append(actions);
   } catch (error) {
-    status.replaceChildren(MaterialUI.errorDetails("作者修改预览失败", error.message));
+    status.replaceChildren(MaterialUI.errorNotice("作者修改预览失败", error));
   }
 }
 
-async function runAuthor(request) {
-  if (state.running) return;
-  toolBusy("author", true);
-  toolDialog.close();
-  message("author-status", "正在校验存档…");
-  byId("author-status").focus();
-  const opening = request.action === "open";
-  let resultMessage, failureField, failed = false, retryProgress = false;
+function runAuthor(request) {
+  const {id, action, save, save_copy, session} = request;
+  return submitJob({id, action, save, save_copy, session, mode: "author"}, request);
+}
+
+function showAuthorJob(context, job) {
+  const {count, total} = job.progress || {};
+  const progress = count === undefined ? "" : `（${count} / ${total} 个文件）`;
+  const phase = {
+    backup: "正在全量备份", verify: context.action === "open" ? "正在校验存档" : "正在校验存档与作者字段",
+    write: "正在提交并回读涂装",
+  }[job.phase] || "正在处理作者任务";
+  byId("author-progress").hidden = false;
+  message("author-status", phase + progress + "…");
+}
+
+async function finishAuthorJob(context, job) {
   try {
-    let job = await api("author/start", request);
-    while (job.status === "running") {
-      const {count, total} = job.progress || {};
-      const progress = count === undefined ? "" : `（${count} / ${total} 个文件）`;
-      const phase = {
-        backup: "正在全量备份", verify: opening ? "正在校验存档" : "正在校验存档与作者字段",
-        write: "正在提交并回读涂装",
-      }[job.phase];
-      message("author-status", phase + progress + "…");
-      await new Promise(resolve => setTimeout(resolve, 350));
-      try {
-        job = await api("job/" + job.id);
-      } catch (error) {
-        retryProgress = true;
-        throw error;
-      }
+    const failed = job.status === "error";
+    const opening = context.action === "open";
+    if (opening && failed) {
+      if (job.field === "save") {
+        message("author-status", "");
+        fieldError("author-save", job.error);
+      } else message("author-status", job.error, true);
+      return;
     }
-    if (job.status === "error") {
-      failureField = job.field;
-      throw new Error(job.error);
-    }
+    let outcome = failed ? job.error : context.action === "undo" ? "已撤销上次作者修改。" : "作者已修改。";
     if (opening) {
       authorView.session = job.result;
-      resultMessage = "本次全量备份已校验。";
+      outcome = "本次全量备份已校验。";
       if (job.result.recovery) {
         const recovered = job.result.recovery.phase === "done"
           ? "已完成上次中断的作者操作。" : "上次作者操作已中止，原涂装已保留。";
-        resultMessage = recovered + resultMessage;
+        outcome = recovered + outcome;
       }
-    } else {
-      resultMessage = request.action === "undo" ? "已撤销上次作者修改。" : "作者已修改。";
+    } else if (!authorView.session && context.session) {
+      try {
+        const original = await requestJob("job/" + encodeURIComponent(context.session), context.session);
+        if (original.mode === "author" && original.status === "done" && original.result.backup_manifest) {
+          authorView.session = original.result;
+        }
+      } catch {
+        // A completed write stays completed even if its backup session can no longer be opened.
+      }
     }
-  } catch (error) {
-    failed = true;
-    resultMessage = error.message;
-    if (error instanceof TypeError) retryProgress = true;
+    if (authorView.session) await loadSavedLiveries(outcome, failed);
+    else {
+      message("author-status", outcome, failed);
+      byId("author-status").append(node("p", "请重新读取并备份存档，核对当前作者字段。"));
+    }
   } finally {
     toolBusy("author", false);
-  }
-  if (retryProgress) {
-    message("author-status", resultMessage, true);
-    byId("author-status").append(toolButton("重试进度", "读取同一笔作者操作的进度", () => runAuthor(request)));
-  } else if (opening && failureField === "save") {
-    message("author-status", "");
-    fieldError("author-save", resultMessage);
-    byId("author-save").focus();
-  } else if (opening && failed) {
-    message("author-status", resultMessage, true);
-  } else {
-    await loadSavedLiveries(true, resultMessage, failed);
+    if (job.field === "save") byId("author-save").focus();
   }
 }
 
@@ -404,7 +416,7 @@ async function loadCache(clearResults = false) {
   } catch (error) {
     if (request !== cacheView.request) return;
     byId("cache-groups").replaceChildren();
-    message("cache-status", error.message, true);
+    message("cache-status", error, true);
   } finally {
     if (request === cacheView.request) byId("cache-refresh").disabled = false;
   }
@@ -438,7 +450,7 @@ async function expandCacheItem(item, disclosure, contents) {
     appendFiles();
   } catch (error) {
     delete contents.dataset.loaded;
-    contents.replaceChildren(MaterialUI.errorDetails("内部文件读取失败", error.message));
+    contents.replaceChildren(MaterialUI.errorNotice("内部文件读取失败", error));
   }
 }
 
@@ -542,7 +554,7 @@ async function previewCache(kind, origin) {
     body.replaceChildren(details([["本次删除", `${result.count} 项`], ["合计大小", formatBytes(result.size)]]),
       impact, list, actions);
   } catch (error) {
-    status.replaceChildren(MaterialUI.errorDetails("删除范围核对失败", error.message));
+    status.replaceChildren(MaterialUI.errorNotice("删除范围核对失败", error));
   }
 }
 
@@ -575,7 +587,7 @@ async function deleteCache(request) {
     await loadCache();
   } catch (error) {
     await loadCache();
-    message("cache-status", error.message, true);
+    message("cache-status", error, true);
   } finally {
     toolBusy("cache", false);
   }
@@ -586,14 +598,34 @@ function openToolPage(page) {
     loadCache(true);
     return;
   }
+  prepareAuthorPage();
+  if (authorInputs().save) readAuthorSave();
+}
+
+function clearAuthorSave() {
+  authorView.request += 1;
+  authorView.session = null;
+  authorView.data = null;
+  authorView.page = 0;
+  selectLivery(null);
+  byId("author-list-panel").hidden = true;
+  byId("author-form").querySelector("button[type='submit']").disabled = false;
+  message("author-status", "");
+}
+
+function prepareAuthorPage() {
   if (!authorView.entered) {
     configureSave("author-");
     authorView.entered = true;
   }
-  authorView.request += 1;
-  authorView.session = null;
-  byId("author-list-panel").hidden = true;
-  if (authorInputs().save) readAuthorSave();
+  clearAuthorSave();
+}
+
+function restoreAuthorPage(context) {
+  prepareAuthorPage();
+  byId("author-save").value = context.save || "";
+  byId("author-save-copy").checked = Boolean(context.save_copy);
+  show("author");
 }
 
 const saveFields = byId("save-fields").cloneNode(true);
@@ -604,16 +636,12 @@ for (const control of saveFields.querySelectorAll("[data-tooltip]")) MaterialUI.
 saveFields.querySelector("#author-save-field").append(
   pathField("author-save", "ContainersRoot 目录", "directory", "author-status"));
 byId("author-save-control").append(saveFields);
-byId("author-detected-save").addEventListener("change", event => selectDetectedSave(event, "author-"));
-byId("author-form").addEventListener("input", () => {
-  authorView.request += 1;
-  authorView.session = null;
-  authorView.data = null;
-  authorView.selected = null;
-  authorView.page = 0;
-  byId("author-list-panel").hidden = true;
-  byId("author-form").querySelector("button[type='submit']").disabled = false;
-  message("author-status", "");
+byId("author-detected-save").addEventListener("change", event => {
+  selectDetectedSave(event, "author-");
+  clearAuthorSave();
+});
+byId("author-form").addEventListener("input", event => {
+  if (event.target.id !== "author-detected-save") clearAuthorSave();
 });
 byId("author-form").addEventListener("submit", event => {
   event.preventDefault();

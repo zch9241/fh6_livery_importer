@@ -161,10 +161,32 @@ dl { margin: .45rem 0; }
 dt { font-weight: 600; }
 dd { margin: 0 0 .55rem; overflow-wrap: anywhere; }
 li { overflow-wrap: anywhere; }
-.steps { padding-inline-start: 1.65rem; }
-.steps [aria-current="step"] { color: var(--accent); font-weight: 650; }
+.steps { display: grid; gap: var(--ui-space-1); padding: 0; list-style: none; }
+.steps li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-block-size: var(--ui-control-height-compact);
+  padding-inline: var(--ui-space-2);
+  border-radius: var(--ui-radius-field);
+  color: var(--on-surface-variant);
+}
+.steps [data-state="done"] { color: var(--success); }
+.steps [data-state="error"] { color: var(--on-error-container); background: var(--error-container); }
+.steps [data-state="unknown"] { color: var(--on-warning-container); background: var(--warning-container); }
+.steps [data-state="running"] { color: var(--on-primary-container); background: var(--primary-container); font-weight: 650; }
+.job-step-marker {
+  display: inline-grid;
+  inline-size: 1.25rem;
+  block-size: 1.25rem;
+  place-items: center;
+}
+.job-step-marker:empty::before { content: ""; inline-size: .6rem; block-size: .6rem; border: 1px solid; border-radius: 50%; }
+.steps [data-state="running"] .job-step-marker::before { background: currentColor; }
+.job-step-status { margin-inline-start: auto; font-size: var(--ui-text-caption); }
 .job-progress { display: flex; align-items: center; gap: .6rem; }
-#job-status { min-inline-size: 0; margin-block: .45rem; }
+#job-status { flex: 1; min-inline-size: 0; margin-block: .45rem; }
 .job-facts { display: flex; flex-wrap: wrap; gap: var(--ui-space-2) var(--ui-space-3); font-size: var(--ui-text-caption); }
 #backup-progress, .tool-progress {
   inline-size: 1.75rem;
@@ -174,6 +196,7 @@ li { overflow-wrap: anywhere; }
   #backup-progress, .tool-progress { animation: none; }
 }
 .settings-section { margin-block-end: var(--ui-space-6); }
+#settings-editable { margin: 0; padding: 0; border: 0; }
 #settings-fields .settings-group {
   border: 0;
   border-block-start: 1px solid var(--outline-variant);

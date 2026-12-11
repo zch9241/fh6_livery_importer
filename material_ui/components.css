@@ -104,6 +104,9 @@ body button.ui-action.border[aria-pressed="true"] {
   background-color: var(--success-container);
   color: var(--on-success-container);
 }
+.ui-error-feedback { overflow-wrap: anywhere; }
+.ui-error-feedback > p { margin-block: var(--ui-space-1); }
+.ui-notice .ui-error-feedback > details { color: inherit; }
 
 .ui-empty {
   display: flex;

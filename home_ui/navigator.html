@@ -66,6 +66,7 @@
           <button class="border ui-action compact" id="expand-results" aria-haspopup="dialog" aria-controls="results-dialog" disabled>展开全部</button>
         </div>
       </div>
+      <div id="search-status" class="ui-notice search-status" role="status" hidden></div>
       <div class="results" id="results" aria-label="搜索结果"></div>
     </section>
     <div class="right">
@@ -126,7 +127,7 @@
                 </table>
               </div>
             </div>
-            <p class="guide-line" id="route" role="status"></p>
+            <div class="guide-line" id="route" role="status"></div>
           </div>
           <div class="readout ui-panel" aria-live="polite">
             <small>游戏内浮窗预览</small>
@@ -141,7 +142,7 @@
 <div id="field-menu" class="field-menu" popover="auto" role="menu" aria-label="搜索字段"></div>
 <dialog id="status-dialog" class="ui-dialog" aria-labelledby="dialog-title">
   <h2 id="dialog-title">存档写入条件</h2>
-  <p id="dialog-reason"></p>
+  <div id="dialog-reason"></div>
   <p>游戏退出且同步结束后可写入存档。只读时仍可查找和定位涂装。</p>
   <form method="dialog" class="ui-action-row ui-dialog-actions"><button class="tonal ui-action" autofocus>关闭</button></form>
 </dialog>
@@ -150,7 +151,10 @@
     <div><h2 id="results-title">全部查找结果</h2><div class="hint" id="result-summary"></div></div>
     <form method="dialog"><button class="border ui-action compact" autofocus>关闭</button></form>
   </div>
-  <p class="hint" id="results-instructions">点击缩略图查看大图，点击涂装名称选中并返回定位器。</p>
+  <div class="results-guidance">
+    <p class="hint" id="results-instructions">点击缩略图查看大图，点击涂装名称选中并返回定位器。</p>
+    <div id="dialog-search-status" class="ui-notice search-status" role="status" hidden></div>
+  </div>
   <div id="result-details" tabindex="0" aria-label="筛选结果详情"></div>
 </dialog>
 <dialog id="image-dialog" class="ui-dialog" aria-labelledby="image-title">
