@@ -350,13 +350,13 @@ function showDeleteConfirmation(item) {
   const name = item.card?.name || item.target_name || item.id;
   const description = node("p", `将从当前批次删除「${name}」的暂存副本。下载原件会保留。`);
   description.id = "delete-dialog-description";
-  const actions = node("div", null, "dialog-actions");
-  const cancel = button("取消", () => deleteDialog.close());
+  const actions = node("div", null, "ui-action-row ui-dialog-actions");
+  const cancel = button("取消", () => deleteDialog.close(), "border ui-action");
   cancel.autofocus = true;
   actions.append(cancel, button("删除暂存副本", () => {
     deleteDialog.close();
     requestReview({candidate_id: item.id, action: "remove"});
-  }, "danger"));
+  }, "border text-danger ui-action"));
   deleteDialog.replaceChildren(title, description, actions);
   deleteDialog.showModal();
 }
@@ -658,11 +658,10 @@ function renderSaveComparison(item, controls, content) {
     mark.dataset.reviewFocus = "mark-old";
     updateMark();
     const markArea = node("div", null, "mark-old-area");
-    markArea.append(mark);
     if (card.unavailable_files.length) markArea.append(node("p", "部分文件无法读取，无法标记待删除。", "subtle danger"));
     else if (!controls.blocked) markArea.append(node("p", "加入待导入时保存标记。", "subtle"));
     const savedCard = showCard(card, {title: "已有涂装", source: state.report.save_path + "\\" + name,
-      tools: [sourceControl], actions: [markArea]});
+      tools: [sourceControl, mark], actions: markArea.childElementCount ? [markArea] : []});
     if (pair.children.length === 2) pair.lastElementChild.replaceWith(savedCard);
     else pair.append(savedCard);
     details.replaceChildren(comparisonDetails(selected, item.card, score));
@@ -827,24 +826,26 @@ function authorSnapshot(title, author) {
 
 function showAuthorDialog(item, restore = false) {
   const header = node("div", null, "comparison-head");
-  const heading = node("h2", restore ? "恢复原始作者" : item ? "选择作者身份" : "存档作者");
+  const heading = node("h2", restore ? "还原原始作者" : item ? "修改作者" : "存档作者");
   heading.id = "author-dialog-title";
-  header.append(heading, button(item ? "取消" : "关闭", () => authorDialog.close()));
+  const close = button(item ? "取消" : "关闭", () => authorDialog.close(), "border ui-action");
+  close.autofocus = true;
+  header.append(heading);
   authorDialog.replaceChildren(header);
-  if (item) authorDialog.append(node("p", item.target_name, "subtle"));
-
   if (!item) {
+    header.append(close);
     authorDialog.append(...MaterialUI.authorTable(state.report.metadata.authors));
     authorDialog.showModal();
     return;
   }
+  authorDialog.append(node("p", candidateName(item), "author-subject"), node("p", "修改将保存到暂存涂装。", "subtle"));
 
   const current = {
     name: item.card.author, identity: item.card.header_author_identity, body_identity: item.card.body_author_identity,
   };
   const diff = node("div", null, "author-diff");
   let selected = restore ? item.author_edit.before : null;
-  const confirm = button(restore ? "确认恢复原始作者" : "确认修改作者", () => {
+  const confirm = button(restore ? "确认还原作者" : "确认修改作者", () => {
     if (!selected) return;
     let authorFields = {};
     if (!restore) {
@@ -858,10 +859,10 @@ function showAuthorDialog(item, restore = false) {
       body_sha256: item.card.sha256.C_livery, confirmed: true,
       ...authorFields,
     });
-  }, "primary", !restore);
+  }, "primary ui-action", !restore);
   const showDifference = () => {
-    diff.replaceChildren(authorSnapshot("修改前", current));
-    if (selected) diff.append(authorSnapshot("修改后", selected));
+    diff.replaceChildren(authorSnapshot("当前作者", current));
+    if (selected) diff.append(authorSnapshot(restore ? "还原后" : "修改后", selected));
     confirm.disabled = !selected || (current.name === selected.name && current.identity === selected.identity
       && current.body_identity === selected.body_identity);
   };
@@ -870,13 +871,14 @@ function showAuthorDialog(item, restore = false) {
     const field = node("div", null, "field border small author-search-field");
     const input = node("input");
     input.id = label.htmlFor = "manual-author-identity";
-    input.placeholder = "16 位十六进制值，沿用当前作者名";
     input.autocomplete = "off";
     input.spellcheck = false;
+    const help = node("p", "输入 16 位十六进制字符，沿用当前作者名。", "subtle");
+    help.id = "manual-author-identity-help";
     const error = node("p", null, "subtle danger");
     error.id = "manual-author-identity-error";
     error.setAttribute("aria-live", "polite");
-    input.setAttribute("aria-describedby", error.id);
+    input.setAttribute("aria-describedby", `${help.id} ${error.id}`);
     input.addEventListener("input", () => {
       const checked = authorDialog.querySelector(".author-table input:checked");
       if (checked) checked.checked = false;
@@ -891,6 +893,7 @@ function showAuthorDialog(item, restore = false) {
     });
     const authors = state.report.metadata.authors;
     if (authors.length) {
+      authorDialog.append(node("h3", "选择存档作者", "author-options-title"));
       authorDialog.append(...MaterialUI.authorTable(authors, author => {
         input.value = "";
         input.removeAttribute("aria-invalid");
@@ -900,17 +903,19 @@ function showAuthorDialog(item, restore = false) {
       }));
     }
     field.append(input);
-    authorDialog.append(label, field, error);
+    authorDialog.append(label, help, field, error);
   }
   showDifference();
-  authorDialog.append(diff, confirm);
+  const actions = node("div", null, "ui-action-row ui-dialog-actions");
+  actions.append(close, confirm);
+  authorDialog.append(diff, actions);
   authorDialog.showModal();
 }
 
 function showAuthorFailures(failures) {
   const heading = node("h2", "存档作者读取失败");
   heading.id = "author-failures-title";
-  const close = button("关闭", () => authorFailuresDialog.close());
+  const close = button("关闭", () => authorFailuresDialog.close(), "border ui-action");
   close.autofocus = true;
   const header = node("div", null, "comparison-head");
   header.append(heading, close);
@@ -946,34 +951,42 @@ function renderMetadata() {
   const {items, authors, scan_failures: failures = []} = state.report.metadata;
   const candidates = new Map(state.report.candidates.map(item => [item.id, item]));
   const heading = node("div", null, "workspace-head");
-  const actions = node("div", null, "header-actions");
-  actions.append(button("查看存档作者（" + authors.length + "）", () => showAuthorDialog(), null, state.busy));
+  const summary = node("div");
+  summary.append(node("h2", "元数据预览"), node("p", `${items.length} 份待导入涂装`, "subtle"));
+  const actions = node("div", null, "ui-action-row");
+  actions.append(button(`查看存档作者（${authors.length}）`, () => showAuthorDialog(), "border ui-action", state.busy));
   if (failures.length) {
-    actions.append(withHelp(button("读取失败（" + failures.length + "）",
-      () => showAuthorFailures(failures), "danger", state.busy), "查看失败的存档路径和原因。"));
+    actions.append(button(`作者读取失败（${failures.length}）`, () => showAuthorFailures(failures), "border text-danger ui-action", state.busy));
   }
-  heading.append(node("h2", "待导入涂装（" + items.length + "）"), actions);
+  heading.append(summary, actions);
   workspace.replaceChildren(heading);
   if (!items.length) {
-    workspace.append(node("p", "待导入清单为空。", "empty"));
+    workspace.append(node("p", "暂无待导入涂装", "ui-empty"));
     return;
   }
+  workspace.append(node("p", "作者修改保存在暂存涂装中。确认写入时使用预览中的信息。", "subtle"));
   const grid = node("div", null, "gallery-grid metadata-grid");
   for (const preview of items) {
     const item = candidates.get(preview.id);
     const {card, author_edit: edit} = item;
-    const entry = node("article", null, "card no-margin");
+    const entry = node("article", null, "card ui-panel metadata-card no-margin");
+    const media = node("div", null, "review-media");
+    media.append(imageFor(card, {preview: true}));
     const body = node("div", null, "card-body");
-    body.append(node("h3", card.name || "无涂装名称"), detailFields([
+    const authorStatus = node("span", "作者已修改", "ui-badge");
+    authorStatus.dataset.tone = "active";
+    const title = node("div", null, "metadata-card-head");
+    title.append(node("h3", candidateName(item)));
+    if (edit) title.append(authorStatus);
+    body.append(title, detailFields([["车型", preview.car_name || candidateModel(item)], ["作者", authorValue(card.author)]]));
+    const technical = node("details", null, "path-disclosure");
+    technical.append(node("summary", "技术详情"), detailFields([
       ["来源", sourcesFor(item)],
       ["目录", item.target_name],
-      ["车型", preview.car_name || "未找到车型名称"],
-      ["目录 carid", formatCarid(preview.directory_carid)],
-      ["header carid", formatCarid(preview.header_carid)],
-      ["当前作者", authorValue(card.author)],
+      ["目录车辆 ID", formatCarid(preview.directory_carid)],
+      ["header 车辆 ID", formatCarid(preview.header_carid)],
       ["header 身份字段", identityValue(card.header_author_identity)],
       ["C_livery 身份字段", identityValue(card.body_author_identity)],
-      ["作者信息", edit ? "已编辑作者信息" : "使用原始作者信息"],
       ["核对结果", authorCheckResult(card, preview)],
     ]));
     const warnings = [];
@@ -987,22 +1000,27 @@ function renderMetadata() {
         && card.header_author_identity !== card.body_author_identity) {
       warnings.push("header 与 C_livery 的作者身份字段不同。");
     }
-    if (warnings.length) body.append(errorDetails("元数据核对提醒", warnings.join("\n")));
+    if (warnings.length) body.append(errorDetails("元数据需核对", warnings.join("\n")));
+    if (card.author == null || isBlankAuthor(card.author) || preview.author_identity_differs) {
+      body.append(node("p", authorCheckResult(card, preview), "subtle danger"));
+    }
     if (edit) {
-      const details = node("details", null, "author-edit-details");
       const diff = node("div", null, "author-diff");
       diff.append(authorSnapshot("修改前", edit.before), authorSnapshot("修改后", edit.after));
-      details.append(node("summary", "修改详情"), diff);
-      body.append(details);
+      technical.append(diff);
     }
-    const actions = node("div", null, "actions gallery-actions");
-    actions.append(withHelp(button("编辑作者", () => showAuthorDialog(item), null,
-      state.busy || Boolean(card.metadata_error) || card.body_author_identity == null),
-    "选择存档作者或手动输入身份字段，核对修改前后再确认。"));
-    if (edit) actions.append(withHelp(button("恢复原始作者", () => showAuthorDialog(item, true), null, state.busy),
-      "将暂存涂装的作者名和身份字段还原为下载时的值。"));
-    body.append(actions);
-    entry.append(imageFor(card, {preview: true}), body);
+    const actions = node("div", null, "ui-action-row metadata-actions");
+    const modify = button("修改作者", () => showAuthorDialog(item), "tonal ui-action compact",
+      state.busy || Boolean(card.metadata_error) || card.body_author_identity == null);
+    modify.dataset.reviewFocus = "author-edit-" + item.id;
+    actions.append(modify);
+    if (edit) {
+      const restore = button("还原原始作者", () => showAuthorDialog(item, true), "border ui-action compact", state.busy);
+      restore.dataset.reviewFocus = "author-restore-" + item.id;
+      actions.append(restore);
+    }
+    body.append(actions, technical);
+    entry.append(media, body);
     grid.append(entry);
   }
   workspace.append(grid);
@@ -1014,12 +1032,11 @@ function renderGameLocations(locations) {
   heading.id = "game-locations-title";
   section.setAttribute("aria-labelledby", heading.id);
   section.append(heading);
-  const controls = node("div", null, "actions");
-  controls.append(withHelp(button("刷新位置", () => refreshLocations(true), null, state.busy || locationsLoading),
-    "检测存档改动并重新计算当前涂装的行列。"));
+  const controls = node("div", null, "ui-action-row location-controls");
+  controls.append(button("刷新位置", () => refreshLocations(true), "border ui-action compact", state.busy || locationsLoading));
   if (state.locationSession) {
     controls.append(withHelp(button("结束定位并标记", () => requestReview({action: "locate", method: "complete",
-      session: state.locationSession}), null, state.busy), "也可在游戏内按 F3，仅结束当前目标的定位。"));
+      session: state.locationSession}), "border ui-action compact", state.busy), "也可在游戏内按 F3 结束当前目标的定位。"));
   }
   section.append(controls);
   if (locations.error) {
@@ -1031,9 +1048,18 @@ function renderGameLocations(locations) {
     ? "在游戏的「我的设计」首页把指针移到第 1 列上排，再点击目标卡片的「定位」。"
     : "请先启动 FH6 并进入「我的设计」首页，再点击目标卡片的「定位」。", "subtle"));
   if (locations.simulated_navigation) {
-    section.append(node("p", `模拟按键每键按住 ${locations.key_hold_ms} 毫秒，键间隔 ${locations.key_gap_ms} 毫秒。`, "subtle"));
+    const timing = detailFields([["按住时长", `${locations.key_hold_ms} ms`], ["按键间隔", `${locations.key_gap_ms} ms`]]);
+    timing.className = "save-facts";
+    section.append(timing);
   } else {
-    section.append(node("p", "游戏内快捷键 · F1 确认已到末列 · F2 重新定位 · F3 完成定位", "subtle"));
+    const keys = node("ul", null, "location-shortcuts");
+    keys.setAttribute("aria-label", "游戏内快捷键");
+    for (const [key, action] of [["F1", "确认已到末列"], ["F2", "重新定位"], ["F3", "完成定位"]]) {
+      const item = node("li");
+      item.append(node("kbd", key), node("span", action));
+      keys.append(item);
+    }
+    section.append(keys);
   }
   if (locations.old_versions.some(item => item.position)) {
     section.append(node("p", "可在游戏中手动删除旧版。删除后把指针移回第 1 列上排，并确认位置已更新。", "subtle"));
@@ -1045,7 +1071,7 @@ function renderGameLocations(locations) {
   status.setAttribute("role", "status");
   section.append(status);
   if (!locations.simulated_navigation && !locations.calibration_ready && state.report.navigator_url) {
-    const link = node("a", "首次使用请先校准滚轮", "button border");
+    const link = node("a", "校准定位器", "button border ui-action compact");
     link.href = state.report.navigator_url + "#calibration";
     section.append(link);
   }
@@ -1058,8 +1084,7 @@ function renderGameLocations(locations) {
     for (const item of entries) {
       const card = node("article", null, "card no-margin location-card");
       const preview = node("div", null, "location-preview");
-      const title = node("h4", item.name || "无涂装名称", "location-title");
-      title.dataset.tooltip = title.textContent;
+      const title = node("h4", item.name || item.target_name, "location-title");
       const author = node("p", item.author?.trim() || "作者未知", "location-author");
       const date = item.game_date
         ? node("time", item.game_date.replaceAll("-", "/"), "location-date")
@@ -1069,7 +1094,7 @@ function renderGameLocations(locations) {
       const body = node("div", null, "card-body");
       const {position} = item;
       const label = position
-        ? `${position.row} 行 ${position.column} 列，共 ${locations.total_columns} 列`
+        ? `第 ${position.column} 列${position.row === 1 ? "上排" : "下排"}`
         : "当前位置不可用";
       const fields = [
         ["车型", item.car_name || "未找到车型名称"],
@@ -1077,6 +1102,7 @@ function renderGameLocations(locations) {
         ["位置", label],
       ];
       const completed = locations.completed?.[item.completion_key];
+      if (position) fields.push(["存档总列数", String(locations.total_columns)]);
       if (position && !item.error && locations.simulated_navigation) {
         const keys = item.key_path.map(([key, count]) => `${key}×${count}`).join(" ");
         fields.push(["最短按键路线", keys || "就在起点，无需按键"]);
@@ -1086,8 +1112,8 @@ function renderGameLocations(locations) {
         const method = locations.simulated_navigation ? "keys" : "wheel";
         const locate = () => requestReview({action: "locate", method, kind, candidate_id: item.candidate_id,
           target_name: item.target_name, ...position, total_columns: locations.total_columns});
-        const actions = node("div", null, "actions gallery-actions");
-        actions.append(withHelp(button("定位", locate, completed ? "tonal" : "primary", state.busy),
+        const actions = node("div", null, "ui-action-row location-controls");
+        actions.append(withHelp(button("定位", locate, (completed ? "tonal" : "primary") + " ui-action compact", state.busy),
           locations.simulated_navigation ? "从「我的设计」首页开始，程序会发送方向键移动到目标涂装。"
             : "从「我的设计」首页开始，切回游戏后按右上角浮窗操作。"));
         body.append(actions);
@@ -1155,21 +1181,27 @@ function showFileChanges(title, target, changes, labels = changeLabels, emptyMes
   const heading = node("h2", title);
   heading.id = "file-changes-title";
   const header = node("div", null, "comparison-head");
-  const close = button("关闭", () => fileChangesDialog.close());
+  const close = button("关闭", () => fileChangesDialog.close(), "border ui-action");
   close.autofocus = true;
   header.append(heading, close);
-  fileChangesDialog.replaceChildren(header, detailFields([["存档位置", target]]),
+  const facts = detailFields([["存档位置", target]]);
+  facts.className = "save-facts";
+  fileChangesDialog.replaceChildren(header, facts,
     node("p", changes.length ? `共 ${changes.length} 项` : emptyMessage));
   if (changes.length) {
     const list = node("ul", null, "restore-changes");
-    for (const {path, change} of changes) list.append(node("li", labels[change] + " / " + path));
+    for (const {path, change} of changes) {
+      const item = node("li");
+      item.append(node("span", labels[change], "ui-badge"), node("span", path));
+      list.append(item);
+    }
     fileChangesDialog.append(list);
   }
   fileChangesDialog.showModal();
 }
 
 function changesButton(title, target, changes, labels) {
-  const trigger = button(`${title}（${changes.length} 项）`, () => showFileChanges(title, target, changes, labels));
+  const trigger = button(`${title}（${changes.length} 项）`, () => showFileChanges(title, target, changes, labels), "border ui-action compact");
   trigger.setAttribute("aria-haspopup", "dialog");
   return trigger;
 }
@@ -1179,16 +1211,18 @@ function showImportConfirmation(queue, saveRoot, token) {
   heading.id = "import-dialog-title";
   const description = node("p", `将 ${queue.length} 份涂装写入以下存档。`);
   description.id = "import-dialog-description";
-  const actions = node("div", null, "dialog-actions");
-  const cancel = button("取消", () => importDialog.close());
+  const actions = node("div", null, "ui-action-row ui-dialog-actions");
+  const cancel = button("取消", () => importDialog.close(), "border ui-action");
   cancel.autofocus = true;
   actions.append(cancel, button("确认写入", () => {
     importDialog.close();
     requestReview({action: "commit_import", confirmed: true, plan_token: token});
-  }, "primary"));
+  }, "primary ui-action"));
   const changes = queue.flatMap(item => Object.keys(item.sha256).sort().map(name =>
     ({path: item.target_name + "/" + name, change: "added"})));
-  importDialog.replaceChildren(heading, description, detailFields([["目标存档", saveRoot]]),
+  const facts = detailFields([["写入位置", saveRoot]]);
+  facts.className = "save-facts";
+  importDialog.replaceChildren(heading, description, facts, node("p", "请关闭 FH6 并等待存档同步完成。"),
     changesButton("查看将写入的文件", saveRoot, changes), actions);
   importDialog.showModal();
 }
@@ -1197,83 +1231,106 @@ function renderImport() {
   const {pending_import: queue, candidates, save_root} = state.report;
   const {entries, backup_manifest: manifest, backup_exists: backedUp, legacy_backup: legacyBackup,
     account_root: account, blocked, plan_token: token, restore} = state.report.import;
-  const committed = entries.filter(entry => entry.status === "committed");
-  const heading = node("div", null, "workspace-head");
-  heading.append(node("h2", `待导入 ${queue.length} 份，已导入 ${committed.length} 份`));
-  if (queue.length) {
-    heading.append(withHelp(button("确认写入存档", () => showImportConfirmation(queue, save_root, token),
-      "primary", state.busy || Boolean(blocked)), "核对写入位置后导入待导入清单中的涂装。"));
+  const page = node("div", null, "import-workspace");
+  page.append(node("h2", state.report.history_only ? "导入记录与恢复" : "导入与恢复", "review-page-title"));
+  const byId = new Map(candidates.map(item => [item.id, item]));
+  if (!state.report.history_only) {
+    const pending = node("section", null, "import-section");
+    const heading = node("div", null, "workspace-head");
+    const title = node("div");
+    title.append(node("h3", "待导入涂装"), node("p", `${queue.length} 份`, "subtle"));
+    heading.append(title);
+    if (queue.length) {
+      const write = button("确认写入存档", () => showImportConfirmation(queue, save_root, token),
+        "primary ui-action", state.busy || Boolean(blocked));
+      write.dataset.reviewFocus = "write-review";
+      write.setAttribute("aria-describedby", blocked ? "write-conditions write-blocker" : "write-conditions");
+      heading.append(write);
+    }
+    const facts = detailFields([["写入位置", save_root]]);
+    facts.className = "save-facts";
+    pending.append(heading, facts);
+    if (queue.length) {
+      const conditions = node("p", "请关闭 FH6 并等待存档同步完成。", "subtle");
+      conditions.id = "write-conditions";
+      pending.append(conditions);
+    }
+    if (blocked) {
+      const blocker = reviewWarning("写入暂停", node("p", blocked));
+      blocker.id = "write-blocker";
+      pending.append(blocker);
+    }
+    if (queue.length) pending.append(renderImportList(queue.map(item => [byId.get(item.id) || item]), "待导入清单", blocked));
+    else pending.append(node("p", "暂无待导入涂装", "ui-empty"));
+    page.append(pending);
   }
-  const backupStatus = manifest || "首次写入前将为这份已有批次生成全量备份。";
-  const backupLabel = legacyBackup ? "首次全量备份" : "本批全量备份";
-  const backupRow = node("div", null, "backup-row");
-  const backupHeading = node("div", null, "backup-heading");
-  const backupPath = node("p", backupStatus, "subtle");
-  backupPath.id = "batch-backup-path";
-  backupPath.hidden = document.getElementById(backupPath.id)?.hidden ?? true;
-  const toggleBackup = button(backupLabel, () => {
-    backupPath.hidden = !backupPath.hidden;
-    toggleBackup.setAttribute("aria-expanded", String(!backupPath.hidden));
-  }, "backup-toggle");
-  toggleBackup.setAttribute("aria-controls", backupPath.id);
-  toggleBackup.setAttribute("aria-expanded", String(!backupPath.hidden));
-  backupHeading.append(toggleBackup);
-  if (!restore.pending && backedUp) {
-    backupHeading.append(withHelp(button("查看存档与备份的差异", () =>
-      requestReview({action: "preview_restore", restore_kind: "compare"}), null, state.busy),
-    "只读比较当前存档和备份，写入暂停时也可使用。"));
-    backupHeading.append(withHelp(button("恢复" + backupLabel,
-      () => previewRestore("full"), null, state.busy || Boolean(restore.blocked)),
-    "预览将替换的存档目录和文件变更。"));
-  }
-  backupRow.append(backupHeading, backupPath);
-  const lastRestore = restore.last && pathDisclosure("last-restore-path", "最近一次恢复移出的原目录", restore.last.archive);
-  workspace.replaceChildren(heading, detailFields([["账号目录", account]]));
-  if (queue.length) workspace.append(node("p", "导入前请关闭 FH6，导入完成后再启动游戏。", "subtle"));
-  if (blocked) workspace.append(errorDetails("写入暂停", blocked));
-  workspace.append(backupRow);
-  if (restore.blocked && restore.blocked !== blocked) workspace.append(errorDetails("恢复操作暂停", restore.blocked));
+
+  const records = node("section", null, "import-section");
+  records.id = "import-records";
+  const completed = entries.filter(entry => entry.status === "committed").length;
+  records.append(node("h3", "导入记录"));
+  if (entries.length) {
+    records.append(node("p", `${entries.length} 条记录，${completed} 份已导入`, "subtle"));
+    const rows = entries.map(entry => [byId.get(entry.id), entry]).filter(([item]) => item);
+    if (rows.length) records.append(renderImportList(rows, "导入记录", blocked));
+  } else records.append(node("p", "暂无导入记录", "ui-empty"));
+  page.append(records);
+
+  const backups = node("section", null, "import-section backup-section");
+  backups.id = "restore-actions";
+  backups.append(node("h3", "备份与恢复"));
+  const facts = detailFields([["恢复范围", account]]);
+  facts.className = "save-facts";
+  backups.append(facts);
+  if (manifest) {
+    const backupLabel = legacyBackup ? "首次全量备份" : "本批全量备份";
+    backups.append(pathDisclosure("batch-backup-path", backupLabel, manifest));
+    if (!backedUp) backups.append(reviewWarning("找不到全量备份", node("p", manifest)));
+  } else if (queue.length) {
+    backups.append(node("p", "首次写入前将创建全量备份。", "subtle"));
+  } else backups.append(node("p", "暂无全量备份记录", "subtle"));
+  if (restore.blocked) backups.append(reviewWarning("恢复操作暂停", node("p", restore.blocked)));
+  const backupActions = node("div", null, "ui-action-row");
   if (restore.pending) {
-    const recoveryActions = node("div", null, "actions");
-    recoveryActions.id = "restore-actions";
-
     const disabled = state.busy || Boolean(restore.blocked);
-    recoveryActions.append(
-      button("继续恢复", () => requestReview({action: "resume_restore", confirmed: true}), "primary", disabled),
-      button("撤回未完成的恢复", () => {
-        if (window.confirm("撤回未完成的恢复并保留恢复前的存档？")) {
-          requestReview({action: "cancel_restore", confirmed: true});
-        }
-      }, null, disabled),
-    );
-    workspace.append(recoveryActions);
-  } else {
-    backupRow.id = "restore-actions";
+    backups.append(reviewWarning("恢复尚未完成", node("p", "可以继续恢复，或撤回并保留恢复前的存档。")));
+    const resume = button("继续恢复", () => requestReview({action: "resume_restore", confirmed: true}), "tonal ui-action", disabled);
+    const cancel = button("撤回未完成的恢复", confirmCancelRestore, "border text-danger ui-action", disabled);
+    resume.dataset.reviewFocus = "resume-restore";
+    cancel.dataset.reviewFocus = "cancel-restore";
+    backupActions.append(resume, cancel);
+  } else if (backedUp) {
+    const diff = button("查看存档与备份的差异", () => requestReview({action: "preview_restore", restore_kind: "compare"}),
+      "border ui-action", state.busy);
+    const full = button("恢复全量备份", () => previewRestore("full"), "border text-danger ui-action", state.busy || Boolean(restore.blocked));
+    diff.dataset.reviewFocus = "backup-diff";
+    full.dataset.reviewFocus = "restore-full";
+    backupActions.append(diff, full);
   }
-  if (lastRestore) workspace.append(lastRestore);
-  if (restore.last?.changes) workspace.append(changesButton("查看最近一次恢复的文件变更",
+  if (backupActions.childElementCount) backups.append(backupActions);
+  if (restore.last) backups.append(pathDisclosure("last-restore-path", "最近一次恢复移出的原目录", restore.last.archive));
+  if (restore.last?.changes) backups.append(changesButton("查看最近一次恢复的文件变更",
     restore.last.target, restore.last.changes));
-  if (state.report.game_locations) workspace.append(renderGameLocations(state.report.game_locations));
-  if (!queue.length && !entries.length) workspace.append(node("p", "待导入清单为空。", "empty"));
+  page.append(backups);
+  if (state.report.game_locations) page.append(renderGameLocations(state.report.game_locations));
+  workspace.replaceChildren(page);
+}
 
-  const queueIds = new Set(queue.map(item => item.id));
-  const records = new Map(entries.map(item => [item.id, item]));
+function renderImportList(rows, title, blocked) {
   const savedCards = new Map((state.report.game_locations?.imported || []).map(card => [card.candidate_id, card]));
   const statuses = {committed: "已导入", failed: "写入中断，可重试", copying: "复制中断，可重试",
     ready: "提交中断，可重试", conflict: "存档冲突", reverted: "已撤销新增"};
-  const columns = ["涂装标题", "状态", "车辆名称", "作者", "文件名"];
-  const group = node("section", null, "import-list");
-  group.setAttribute("aria-label", "涂装清单");
+  const tones = {committed: "success", failed: "error", copying: "warning", ready: "warning", conflict: "error"};
+  const columns = ["涂装名称", "状态", "车型", "作者", "目录"];
+  const group = node("div", null, "import-list");
   const columnHeadings = node("div", null, "import-columns");
   columnHeadings.setAttribute("aria-hidden", "true");
   columnHeadings.append(...columns.map(title => node("span", title)));
   const list = node("ul", null, "no-margin");
   list.setAttribute("role", "list");
+  list.setAttribute("aria-label", title);
   group.append(columnHeadings, list);
-  for (const item of candidates) {
-    const record = records.get(item.id);
-    const pending = queueIds.has(item.id);
-    if (!record && !pending) continue;
+  for (const [item, record] of rows) {
     const row = node("li");
     const saved = savedCards.get(item.id);
     const edit = record?.author_edit;
@@ -1282,14 +1339,15 @@ function renderImport() {
     let fileField = targetName;
     if (record?.target_path && ["committed", "reverted"].includes(record.status)) {
       const changes = Object.keys(record.sha256).sort().map(path => ({path, change: "added"}));
-      fileField = withHelp(button(targetName, () => showFileChanges("本条导入时新增的文件", record.target_path, changes)),
-        "查看这份涂装导入时新增的文件。");
+      fileField = button(targetName, () => showFileChanges("本条导入时新增的文件", record.target_path, changes), "border ui-action compact");
       fileField.setAttribute("aria-haspopup", "dialog");
     }
+    const status = node("span", record ? statuses[record.status] || "状态未知" : "待导入", "ui-badge");
+    status.dataset.tone = record ? tones[record.status] || "" : "active";
     const fields = detailFields([
-      [columns[0], node("strong", saved?.name || item.card?.name || record?.name || "（无涂装标题）")],
-      [columns[1], statuses[record?.status] || "待导入"],
-      [columns[2], item.car_name || `CarID ${formatCarid(item.carid)}（暂无车型名称）`],
+      [columns[0], node("strong", saved?.name || item.card?.name || record?.name || targetName)],
+      [columns[1], status],
+      [columns[2], candidateModel(item)],
       [columns[3], authorValue(saved?.author ?? item.card?.author ?? recordedAuthor)],
       [columns[4], fileField],
     ]);
@@ -1297,24 +1355,40 @@ function renderImport() {
     row.append(fields);
     if (record?.status === "committed") {
       if (record.author_restored) row.append(node("p", "已还原原始作者", "subtle"));
-      const actions = node("div", null, "actions");
+      const actions = node("div", null, "ui-action-row");
       const disabled = state.busy || Boolean(blocked);
-      actions.append(withHelp(button("撤销新增", () => previewRestore("remove", item.id), "danger", disabled),
-        "预览移出这一份已导入涂装的影响。"));
+      const undo = button("撤销新增", () => previewRestore("remove", item.id), "border text-danger ui-action compact", disabled);
+      undo.dataset.reviewFocus = "undo-import-" + item.id;
+      actions.append(undo);
       if (record.author_edit && !record.author_restored) {
-        actions.append(withHelp(button("仅还原作者", () => previewRestore("author", item.id), null, disabled),
-          "预览当前作者和还原后的作者信息。"));
+        const restore = button("仅还原作者", () => previewRestore("author", item.id), "border ui-action compact", disabled);
+        restore.dataset.reviewFocus = "restore-author-" + item.id;
+        actions.append(restore);
       }
       row.append(actions);
     }
     if (record?.error) row.append(errorDetails("写入异常", record.error));
     list.append(row);
   }
-  if (list.childElementCount) workspace.append(group);
+  return group;
 }
 
 function previewRestore(kind, id) {
   requestReview({action: "preview_restore", restore_kind: kind, candidate_id: id});
+}
+
+function confirmCancelRestore() {
+  const heading = node("h2", "撤回未完成的恢复？");
+  heading.id = "restore-dialog-title";
+  const actions = node("div", null, "ui-action-row ui-dialog-actions");
+  const cancel = button("取消", () => restoreDialog.close(), "border ui-action");
+  cancel.autofocus = true;
+  actions.append(cancel, button("撤回恢复", () => {
+    restoreDialog.close();
+    requestReview({action: "cancel_restore", confirmed: true});
+  }, "border text-danger ui-action"));
+  restoreDialog.replaceChildren(heading, node("p", "将保留恢复前的存档。"), actions);
+  restoreDialog.showModal();
 }
 
 function showRestorePreview(preview) {
@@ -1328,15 +1402,16 @@ function showRestorePreview(preview) {
   };
   const heading = node("h2", titles[preview.action]);
   heading.id = "restore-dialog-title";
-  const header = node("div", null, "comparison-head");
-  const cancel = button("取消", () => restoreDialog.close());
+  const actions = node("div", null, "ui-action-row ui-dialog-actions");
+  const cancel = button("取消", () => restoreDialog.close(), "border ui-action");
   cancel.autofocus = true;
-  header.append(heading, cancel);
+  actions.append(cancel);
   const fields = [[preview.action === "full" ? "将替换的目录" : "目标", preview.target]];
   if (preview.backup_created_at) fields.push(["全量备份时间", new Date(preview.backup_created_at).toLocaleString()]);
   if (preview.backup_manifest) fields.push(["全量备份清单", preview.backup_manifest]);
-  restoreDialog.replaceChildren(header, node("p", descriptions[preview.action], preview.action === "full" ? "alert" : null),
-    detailFields(fields));
+  const facts = detailFields(fields);
+  facts.className = "save-facts";
+  restoreDialog.replaceChildren(heading, node("p", descriptions[preview.action], "ui-notice"), facts);
   if (preview.before) {
     const diff = node("div", null, "author-diff");
     diff.append(authorSnapshot("当前作者", preview.before), authorSnapshot("还原后", preview.after));
@@ -1352,11 +1427,12 @@ function showRestorePreview(preview) {
   }
   if (preview.operation_changes) restoreDialog.append(changesButton("查看本次恢复将变更的文件",
     preview.target, preview.operation_changes));
-  restoreDialog.append(button("确认" + titles[preview.action], () => {
+  actions.append(button("确认" + titles[preview.action], () => {
     restoreDialog.close();
     requestReview({action: "commit_restore", restore_kind: preview.action, candidate_id: preview.candidate_id,
       token: preview.token, confirmed: true});
-  }, "primary", preview.action === "full" && !preview.change_count));
+  }, "border text-danger ui-action", preview.action === "full" && !preview.change_count));
+  restoreDialog.append(actions);
   restoreDialog.showModal();
 }
 
@@ -1388,9 +1464,6 @@ function render(focus) {
   document.querySelector("#batch").textContent = state.report.batch_id;
   document.querySelector("#save-path").hidden = !state.report.save_path;
   document.querySelector("#save-path-value").textContent = state.report.save_path || "";
-  if (!notice.textContent && isImport && state.report.pending_import.length) {
-    notice.textContent = "请核对待导入清单后确认写入。";
-  }
   workspace.setAttribute("aria-busy", String(state.busy));
   workspace.setAttribute("aria-label", phases[phase]);
   saveNavigation.hidden = phase !== "save";
@@ -1434,6 +1507,7 @@ document.querySelector("#back-to-review").hidden = !historyView;
 async function requestReview(choice) {
   if (state.busy) return;
   const focus = document.activeElement;
+  const workspaceFocusKey = workspace.contains(focus) ? focus.dataset.reviewFocus : null;
   const previousPhase = state.report?.phase;
   const locating = choice?.action === "locate";
   const comparing = choice?.action === "preview_restore" && choice.restore_kind === "compare";
@@ -1449,6 +1523,7 @@ async function requestReview(choice) {
   state.locationNotice = null;
   if (locating) document.querySelector("#location-status")?.replaceChildren("正在准备定位…");
   let failure;
+  let presentDialog;
   try {
     const options = choice && !comparing ? {
       method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(choice),
@@ -1472,7 +1547,7 @@ async function requestReview(choice) {
       return;
     }
     if (comparing) {
-      showFileChanges("当前存档与备份的差异", report.target, report.changes,
+      presentDialog = () => showFileChanges("当前存档与备份的差异", report.target, report.changes,
         {added: "存档已新增", removed: "存档已缺失", modified: "存档已修改"}, "没有文件变更。");
       return;
     }
@@ -1491,12 +1566,13 @@ async function requestReview(choice) {
       }
     }
     if (report.import_notice) {
-      if (report.import_notice.error) notice.replaceChildren(errorDetails("操作未能完成", report.import_notice.text));
-      else notice.textContent = report.import_notice.text;
+      if (report.import_notice.error) {
+        notice.append(node("strong", "操作未完成"), errorDetails("查看失败详情", report.import_notice.text));
+      } else notice.textContent = report.import_notice.text;
       const details = report.import_notice.file_changes;
       if (details) notice.append(changesButton("查看本次文件变更", details.target, details.changes));
     } else if (report.restore_preview) {
-      showRestorePreview(report.restore_preview);
+      presentDialog = () => showRestorePreview(report.restore_preview);
     } else if (choice) {
       const messages = {
         reset: "审核决定已重置。",
@@ -1504,7 +1580,7 @@ async function requestReview(choice) {
         reopen_batch: "",
         reopen_save: "",
         open_metadata: "",
-        open_import: "请核对待导入清单后确认写入。",
+        open_import: "",
         reopen_metadata: "",
         edit_author: "暂存 header 和 C_livery 的作者身份已同步并通过校验。",
         restore_author: "暂存 header 和 C_livery 已恢复为原始内容。",
@@ -1527,11 +1603,15 @@ async function requestReview(choice) {
     const restoreFocus = document.activeElement === document.body || document.activeElement === focus;
     render(restoreFocus ? focus : document.activeElement);
     if (restoreFocus) {
-      if (previousPhase && state.report?.phase !== previousPhase) {
-        const heading = workspace.querySelector("h2");
-        if (heading) { heading.tabIndex = -1; heading.focus({preventScroll: true}); }
-      } else if (focus === refresh || focus === candidateSearch) focus.focus({preventScroll: true});
+      const heading = workspace.querySelector("h2");
+      if (heading) heading.tabIndex = -1;
+      if (previousPhase && state.report?.phase !== previousPhase) heading?.focus({preventScroll: true});
+      else if (focus === refresh || focus === candidateSearch) focus.focus({preventScroll: true});
+      else if (workspaceFocusKey && ["metadata", "import"].includes(state.report?.phase)) {
+        restoreReviewFocus(workspace, workspaceFocusKey, heading);
+      }
     }
+    presentDialog?.();
     if (failure && batchDialog.open) batchDialog.prepend(failure);
     if (!choice && historyView && location.hash) document.getElementById(location.hash.slice(1))?.scrollIntoView();
   }

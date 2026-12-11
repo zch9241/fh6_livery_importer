@@ -130,6 +130,6 @@ body dialog.ui-dialog {
 }
 body dialog.ui-dialog[open] { transform: none; }
 body dialog.ui-dialog:not([open]) { display: none; }
-body dialog.ui-dialog::backdrop { background: rgb(0 0 0 / .42); }
+body dialog.ui-dialog::backdrop { background: rgb(0 0 0 / .42); opacity: 1; visibility: visible; }
 
 .ui-dialog-actions { justify-content: end; margin-block-start: var(--ui-space-4); }
