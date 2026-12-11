@@ -14,6 +14,7 @@ const labels = {
   unavailable_save: "存档目录不可用",
 };
 const phases = {batch: "同批审核", save: "存档审核", metadata: "元数据预览", import: "导入与恢复"};
+const resetReviewLabel = "重置审核决定";
 const filters = [
   ["all", "全部", () => true],
   ["review", "待核对", item => Boolean(item.old_version_error)
@@ -349,7 +350,7 @@ function showDeleteConfirmation(item) {
 
 function exclusionButton(item) {
   const excluded = item.status === "skipped";
-  const action = button(excluded ? "恢复审核" : "不导入", () => requestReview({
+  const action = button(excluded ? resetReviewLabel : "不导入", () => requestReview({
     candidate_id: item.id, action: excluded ? "reset" : "skip",
   }), "border ui-action compact", state.busy);
   action.dataset.reviewFocus = "exclude-" + item.id;
@@ -383,7 +384,7 @@ function comparisonScore(comparison, candidate) {
   score.setAttribute("aria-label", "纹饰相似度 " + value);
   score.append(node("h3", "纹饰相似度"),
     node("strong", value, vinyl?.score === 100 ? "full-score" : ""),
-    node("small", scored ? "悬停查看匹配数据" : "悬停查看原因", "subtle"));
+    node("small", "（悬停查看详情）", "subtle"));
   return withHelp(score, lines.join("\n"));
 }
 
@@ -693,10 +694,11 @@ function renderSaveCandidate(item, content, actions) {
   controls.summary.setAttribute("aria-live", "polite");
   const decisions = node("div", null, "ui-action-row");
   if (item.action && item.status !== "skipped") {
-    const reset = button(requiresOldChoice ? "清除待删除标记" : "重置审核决定",
+    const reset = button(resetReviewLabel,
       () => requestReview({candidate_id: item.id, action: "reset"}),
       "border ui-action compact", state.busy);
     reset.dataset.reviewFocus = "reset";
+    if (requiresOldChoice) withHelp(reset, "重置后会清除待删除标记。");
     decisions.append(reset);
   }
   decisions.append(exclusionButton(item), controls.approve);
