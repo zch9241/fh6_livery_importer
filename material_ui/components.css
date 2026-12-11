@@ -21,6 +21,33 @@ body :is(button, .button).ui-action {
 
 :is(button, .button).ui-action.border { border-color: var(--outline); }
 
+body :is(button, .button).ui-action.compact {
+  --_size: var(--ui-control-height-compact);
+  padding-inline: var(--ui-space-3);
+}
+
+body button.ui-action.border[aria-pressed="true"] {
+  color: var(--on-primary-container);
+  background-color: var(--primary-container);
+  border-color: var(--primary);
+}
+
+.ui-action-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-2);
+}
+
+.ui-sr-only {
+  position: absolute;
+  inline-size: 1px;
+  block-size: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 .ui-panel {
   min-inline-size: 0;
   border: 1px solid var(--outline-variant);
@@ -65,9 +92,17 @@ body :is(button, .button).ui-action {
   color: var(--on-surface);
   overflow-wrap: anywhere;
 }
-.ui-notice.message-error {
+.ui-notice.message-error, .ui-notice[data-tone="error"] {
   background-color: var(--error-container);
   color: var(--on-error-container);
+}
+.ui-notice[data-tone="warning"] {
+  background-color: var(--warning-container);
+  color: var(--on-warning-container);
+}
+.ui-notice[data-tone="success"] {
+  background-color: var(--success-container);
+  color: var(--on-success-container);
 }
 
 .ui-empty {
