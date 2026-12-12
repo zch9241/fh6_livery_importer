@@ -229,6 +229,25 @@ class SaveToolsTests(unittest.TestCase):
             self.commit(tool, tool.preview(self.key(tool), "undo", None))
         self.assertEqual(snapshot(target)[0], initial)
 
+    def test_manual_pair_and_empty_name_round_trip(self):
+        tool = self.author()
+        session = self.open_session(tool)
+        key = self.key(tool)
+        original = snapshot(self.save / FIRST)[0]
+        for selection in ({"scope": "both", "name": "手填", "manual_identity": "ab"*8},
+                          {"scope": "name", "name": ""},
+                          {"scope": "identity", "manual_identity": "cd"*8}):
+            plan = tool.preview(key, "change", selection, session=session)
+            self.commit(tool, plan, selection, session=session)
+            key = self.key(tool)
+            current = tool.detail(key)
+            self.assertEqual(current["author"], selection.get("name", ""))
+            expected = selection.get("manual_identity", "ab"*8).upper()
+            self.assertEqual((current["identity"], current["body_identity"]), (expected, expected))
+        for _ in range(3):
+            self.commit(tool, tool.preview(self.key(tool), "undo", None))
+        self.assertEqual(snapshot(self.save / FIRST)[0], original)
+
     def test_name_write_failure_aborts_without_changing_original(self):
         tool = self.author()
         session = self.open_session(tool)

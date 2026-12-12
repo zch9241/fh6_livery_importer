@@ -189,13 +189,26 @@ def author_change(before: dict, selection: dict, authors: list[dict]) -> dict:
     if not isinstance(selection, dict):
         raise ValueError("请选择要修改的作者字段。")
     scope = selection.get("scope", "both")
-    if scope == "name":
+    manual = "manual_identity" in selection
+    if scope == "name" or (manual and scope == "both"):
         name = selection.get("name")
-        if (set(selection) != {"scope", "name"} or not isinstance(name, str) or not author_key(name)
+        if (not isinstance(name, str) or (name != "" and not author_key(name))
                 or any(unicodedata.category(c) in ("Cc", "Cs") for c in name)
                 or len(name.encode("utf-16le")) > 65536 * 2):
             raise ValueError("请填写有效的作者显示名。")
-        return {**before, "name": name}
+        if set(selection) == {"scope", "name"} and scope == "name":
+            return {**before, "name": name}
+    if manual:
+        keys = {"scope", "manual_identity"}
+        if scope == "both":
+            keys.add("name")
+        if scope not in ("both", "identity") or set(selection) != keys:
+            raise ValueError("作者修改范围无效。")
+        identity = selection["manual_identity"]
+        if not isinstance(identity, str) or not re.fullmatch(r"[0-9A-Fa-f]{16}", identity):
+            raise ValueError("身份字段须为 16 位十六进制值。")
+        return {"name": selection.get("name", before["name"]),
+                "identity": identity.upper(), "body_identity": identity.upper()}
     if scope not in ("both", "identity") or set(selection) - {"name", "identity", "scope"}:
         raise ValueError("作者修改范围无效。")
     pair = {key: selection.get(key) for key in ("name", "identity")}

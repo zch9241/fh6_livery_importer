@@ -500,14 +500,22 @@ class ReviewTests(unittest.TestCase):
         for invalid in ("  ", "a\0b", None):
             with self.assertRaises(ReviewConflict):
                 edit(item, scope="name", author_name=invalid)
-        renamed = edit(item, scope="name", author_name="新名字🚗")
+        cleared = edit(item, scope="name", author_name="")
+        self.assertEqual(checked_header((stage / "header").read_bytes()).author, "")
+        self.assertEqual((stage / "C_livery").read_bytes(), files["C_livery"])
+        renamed = edit(cleared, scope="name", author_name="新名字🚗")
         self.assertEqual((stage / "C_livery").read_bytes(), files["C_livery"])
         self.assertEqual(renamed["author_edit"]["after"]["body_identity"], b"original".hex().upper())
         synced = edit(renamed, scope="identity", manual_identity="0100000000000900")
         self.assertEqual(synced["author_edit"]["after"]["name"], "新名字🚗")
         renamed_again = edit(synced, scope="name", author_name="二次修改")
         self.assertEqual(renamed_again["sha256"]["C_livery"], synced["sha256"]["C_livery"])
-        edit(renamed_again, action="restore_author")
+        for invalid in ({}, {"author_name": None}, {"author_name": "  "}, {"author_name": "A", "author_identity": "1"*16}):
+            with self.assertRaises(ReviewConflict):
+                edit(renamed_again, scope="both", manual_identity="a"*16, **invalid)
+        combined = edit(renamed_again, scope="both", author_name="", manual_identity="a"*16)
+        self.assertEqual(combined["author_edit"]["after"], {"name": "", "identity": "A"*16, "body_identity": "A"*16})
+        edit(combined, action="restore_author")
         for name, expected in files.items():
             self.assertEqual((stage / name).read_bytes(), expected)
 

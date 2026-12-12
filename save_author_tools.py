@@ -298,8 +298,8 @@ class SaveAuthorTool:
             after, previous = event["before"], event["previous"]
         elif action == "change":
             try:
-                name_only = isinstance(author, dict) and author.get("scope") == "name"
-                after = author_change(before, author, [] if name_only else self.authors()["authors"])
+                manual = isinstance(author, dict) and (author.get("scope") == "name" or "manual_identity" in author)
+                after = author_change(before, author, [] if manual else self.authors()["authors"])
             except ValueError as error:
                 raise ImportBlocked(str(error)) from error
             previous = (head["event"] if same_target and history["events"][head["event"]]["after"] == before

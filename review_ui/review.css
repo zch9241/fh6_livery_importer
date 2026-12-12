@@ -492,7 +492,6 @@ article.metadata-card, .metadata-card .card-body { display: flex; flex-direction
 #author-failures-dialog { --ui-dialog-width: 56rem; }
 #batch-comparison { --ui-dialog-width: 72rem; }
 .author-subject { font-weight: 650; }
-.author-options-title, #author-dialog label[for="manual-author-identity"] { display: block; margin-block-start: var(--ui-space-3); }
 #author-dialog .author-search-field { margin-block: var(--ui-space-1) var(--ui-space-2); }
 .dialog-table-scroll { overflow: auto; max-height: min(17rem, 34vh); border: 1px solid var(--line); border-radius: .45rem; }
 .dialog-table { width: 100%; border-collapse: separate; border-spacing: 0; text-align: start; background: var(--paper); }
@@ -508,8 +507,6 @@ article.metadata-card, .metadata-card .card-body { display: flex; flex-direction
 .author-table td:nth-child(2) { white-space: nowrap; }
 .author-table tr:has(input) { cursor: pointer; }
 .author-table tr:has(input:hover), .author-table tr:has(input:checked) { background: var(--accent-soft); }
-.author-table label { display: flex; align-items: baseline; gap: .45rem; cursor: pointer; }
-.author-table input { margin: 0; accent-color: var(--accent); }
 @media (max-width: 750px) {
   .header-actions { justify-content: start; }
   .review-progress li:not(:last-child)::after { display: none; }

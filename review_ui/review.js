@@ -804,7 +804,12 @@ function renderSave(focus = document.activeElement, previousId = state.id, advan
     const hasCandidates = state.report.candidates.length > 0;
     const empty = node("div", null, "ui-empty save-empty");
     empty.append(node("h2", emptyCandidateText()));
-    if (hasCandidates) empty.append(button("返回", () => {
+    if (hasCandidates && state.filter === "review" && !candidateSearch.value.trim()) {
+      const next = button(openMetadata.textContent, () => openMetadata.click(),
+        "primary ui-action compact", openMetadata.disabled);
+      next.setAttribute("aria-describedby", "metadata-gate");
+      empty.append(next);
+    } else if (hasCandidates) empty.append(button("返回", () => {
       candidateSearch.value = "";
       state.filter = "all";
       renderSave(candidateSearch);
@@ -889,8 +894,8 @@ function showAuthorDialog(item, restore = false) {
     if (!selected) return;
     let authorFields = {};
     if (!restore) {
-      authorFields = request.manual_identity ? request
-        : {scope: request.scope, author_name: request.name, author_identity: request.identity};
+      authorFields = {scope: request.scope, author_name: request.name,
+        author_identity: request.identity, manual_identity: request.manual_identity};
     }
     authorDialog.close();
     requestReview({
@@ -916,7 +921,7 @@ function showAuthorDialog(item, restore = false) {
           : {name: change.scope === "both" ? change.name : current.name, identity: id, body_identity: id};
       }
       showDifference();
-    }, true));
+    }));
   }
   showDifference();
   const actions = node("div", null, "ui-action-row ui-dialog-actions");
@@ -954,7 +959,7 @@ function showAuthorFailures(failures) {
 
 function authorCheckResult(card, preview) {
   if (card.author == null) return "作者名无法读取";
-  if (isBlankAuthor(card.author)) return "作者为空";
+  if (isBlankAuthor(card.author)) return "作者显示名为空";
   if (!preview.author_in_save) return "存档未收录该作者";
   if (card.header_author_identity == null) return "header 身份字段无法读取";
   return preview.author_identity_differs ? "存档中同名作者的身份字段不同" : "与存档中的作者身份一致";
@@ -967,7 +972,7 @@ function renderMetadata() {
   const summary = node("div");
   summary.append(node("h2", "元数据预览"), node("p", `${items.length} 份待导入涂装`, "subtle"));
   const actions = node("div", null, "ui-action-row");
-  actions.append(button(`查看存档作者（${authors.length}）`, () => showAuthorDialog(), "border ui-action", state.busy));
+  actions.append(button(`查看存档作者 (${authors.length})`, () => showAuthorDialog(), "border ui-action", state.busy));
   if (failures.length) {
     actions.append(button(`作者读取失败（${failures.length}）`, () => showAuthorFailures(failures), "border text-danger ui-action", state.busy));
   }
@@ -1004,7 +1009,7 @@ function renderMetadata() {
     if (card.vinyl_error) warnings.push(card.vinyl_error);
     const authorIssue = card.author == null || isBlankAuthor(card.author) || preview.author_identity_differs;
     const authorCheck = authorCheckResult(card, preview);
-    if (authorIssue) warnings.push(authorCheck);
+    if (authorIssue && !warnings.includes(authorCheck)) warnings.push(authorCheck);
     const technical = detailsButton("技术详情", candidateName(item), "metadata-details-" + item.id, () => {
       const fields = [["车型", preview.car_name || candidateModel(item)], ["作者", authorValue(card.author)],
         ["来源", sourcesFor(item)], ["目录", item.target_name], ["目录车辆 ID", formatCarid(preview.directory_carid)],

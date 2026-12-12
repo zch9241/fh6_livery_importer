@@ -5,7 +5,6 @@ import hashlib
 import json
 import multiprocessing
 import os
-import re
 import secrets
 import sys
 import tempfile
@@ -1176,25 +1175,20 @@ class ReviewBatch:
                 raise ReviewConflict("无法读取 C_livery 的作者身份，可保留下载时的原始内容。")
             if item["card"].get("header_kind") != 3:
                 raise ReviewConflict("仅支持修改普通车辆涂装。")
-            scope = choice.get("scope", "both")
+            selection = {"scope": choice.get("scope", "identity" if "manual_identity" in choice else "both")}
+            if "author_name" in choice:
+                selection["name"] = choice["author_name"]
+            if "author_identity" in choice:
+                selection["identity"] = choice["author_identity"]
             if "manual_identity" in choice:
-                if choice.get("scope", "identity") != "identity":
-                    raise ValueError("手动输入身份时只能修改身份字段。")
-                identity = choice["manual_identity"]
-                if not isinstance(identity, str) or not re.fullmatch(r"[0-9A-Fa-f]{16}", identity):
-                    raise ValueError("身份字段须为 16 位十六进制值。")
-                selected = {"name": item["card"]["author"], "identity": identity.upper()}
-            else:
-                selection = {"scope": scope, "name": choice.get("author_name")}
-                if "author_identity" in choice:
-                    selection["identity"] = choice["author_identity"]
-                card = item["card"]
-                before = {"name": card["author"], "identity": card["header_author_identity"],
-                          "body_identity": card["body_author_identity"]}
-                try:
-                    selected = author_change(before, selection, authors)
-                except ValueError as error:
-                    raise ReviewConflict(str(error)) from error
+                selection["manual_identity"] = choice["manual_identity"]
+            card = item["card"]
+            before = {"name": card["author"], "identity": card["header_author_identity"],
+                      "body_identity": card["body_author_identity"]}
+            try:
+                selected = author_change(before, selection, authors)
+            except ValueError as error:
+                raise ReviewConflict(str(error)) from error
 
         self.author_edits.change(item, expected, selected)
 

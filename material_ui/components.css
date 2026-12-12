@@ -137,19 +137,72 @@ body dialog.ui-dialog::backdrop { background: rgb(0 0 0 / .42); opacity: 1; visi
 
 .ui-dialog-actions { justify-content: end; margin-block-start: var(--ui-space-4); }
 
-.author-editor > [hidden] { display: none; }
+.author-editor [hidden] { display: none; }
+.author-editor { display: grid; gap: var(--ui-space-3); margin-block: var(--ui-space-3); }
+.author-editor > *, .author-editor .author-field { min-width: 0; margin: 0; }
+.author-editor > * + *, .author-editor .author-field > * + * { margin-block-start: 0; }
 .author-editor .author-scopes {
   display: flex;
   flex-wrap: wrap;
-  gap: var(--ui-space-3);
+  gap: var(--ui-space-1);
   min-inline-size: 0;
-  margin-block: var(--ui-space-3);
+  margin: 0;
   padding: 0;
   border: 0;
 }
 .author-scopes legend { margin-block-end: var(--ui-space-2); font-weight: 600; }
-.author-scopes label { display: inline-flex; align-items: center; gap: var(--ui-space-1); cursor: pointer; }
-.author-editor .field-error { color: var(--error); }
+.author-scopes label {
+  display: flex;
+  flex: 1 1 auto;
+  justify-content: center;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-height: 2.5rem;
+  padding-inline: var(--ui-space-2);
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--ui-radius-field);
+  cursor: pointer;
+}
+.author-scopes input { margin: 0; accent-color: var(--primary); }
+.author-scopes label:has(:checked) { background: var(--secondary-container); color: var(--on-secondary-container); border-color: var(--primary); }
+.author-scopes label:focus-within { outline: 2px solid var(--primary); outline-offset: 2px; }
+.author-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 16rem), 1fr)); gap: var(--ui-space-3); }
+.author-field > label { display: block; font-weight: 600; }
+.author-editor .author-field .field { margin: var(--ui-space-1) 0 0; }
+.author-editor .field-error { margin: var(--ui-space-1) 0 0; color: var(--error); }
+.author-editor .field-error:empty { display: none; }
+.author-sources summary { color: var(--primary); font-weight: 600; cursor: pointer; padding-block: var(--ui-space-2); }
+.author-sources .dialog-table-scroll {
+  /* Keep the header and five single-line rows fully visible. */
+  box-sizing: content-box;
+  max-height: 15rem;
+  overflow: auto;
+  scroll-padding-top: 2.5rem;
+}
+@media (max-height: 48rem) {
+  .author-sources .dialog-table-scroll { max-height: 12.5rem; }
+}
+table.dialog-table.author-table :is(th, td) {
+  box-sizing: border-box;
+  height: 2.5rem;
+  padding-block: .5rem;
+  line-height: 1.25rem;
+  vertical-align: middle;
+}
+.author-table th { white-space: nowrap; }
+.author-table td label {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  font: inherit;
+  cursor: pointer;
+}
+.author-table td label > input[type="radio"] {
+  flex: none;
+  margin: 0;
+  accent-color: var(--primary);
+}
+.author-table td label > span { min-width: 0; margin: 0; overflow-wrap: anywhere; }
 .metadata-extras details { border-top: 1px solid var(--outline-variant); padding-block: var(--ui-space-2); }
 .metadata-extras summary { cursor: pointer; font-weight: 600; }
 .metadata-extras dl, #tool-dialog .tool-metadata {

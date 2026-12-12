@@ -174,87 +174,103 @@ const MaterialUI = (() => {
     return issues;
   }
 
-  function authorEditor(authors, current, onChange, allowManual = false) {
+  function authorEditor(authors, current, onChange) {
     const editor = element("div", null, "author-editor");
     const choices = element("fieldset", null, "author-scopes");
     choices.append(element("legend", "修改范围"));
-    const modes = [["both", "显示名和身份"], ["name", "仅显示名"], ["identity", "仅身份"]];
-    const radios = new Map();
-    const nameField = element("div", null, "field border small");
-    const name = element("input");
-    name.setAttribute("aria-label", "新作者显示名");
-    name.placeholder = "新作者显示名";
-    name.value = current.name ?? "";
-    name.maxLength = 65536;
-    nameField.append(name);
-    const sources = element("div");
-    const manual = element("input");
-    const error = element("p", null, "field-error");
-    error.setAttribute("aria-live", "polite");
-    let selected = null;
-    function update() {
-      const scope = choices.querySelector(":checked").value;
-      nameField.hidden = scope !== "name";
-      sources.hidden = scope === "name";
-      error.textContent = "";
-      let request = null;
-      if (scope === "name") {
-        if (/[^\s\p{Cf}]/u.test(name.value)) request = {scope, name: name.value};
-      } else if (scope === "identity" && manual.value.trim()) {
-        const value = manual.value.trim();
-        if (/^[0-9a-f]{16}$/i.test(value)) request = {scope, manual_identity: value.toUpperCase()};
-        else error.textContent = "请输入恰好 16 位字符，仅限 0–9、A–F。";
-      } else if (selected) {
-        request = {scope, name: selected.name, identity: selected.identity};
-      }
-      manual.setAttribute("aria-invalid", String(Boolean(error.textContent)));
-      onChange(request);
-    }
-    for (const [value, text] of modes) {
+    for (const [value, text] of [["both", "显示名和身份字段"], ["name", "仅显示名"], ["identity", "仅身份字段"]]) {
       const radio = element("input");
       radio.type = "radio";
       radio.name = "author-scope";
       radio.value = value;
       radio.checked = value === "both";
-      radios.set(value, radio);
       const label = element("label");
       label.append(radio, element("span", text));
       choices.append(label);
-      radio.addEventListener("change", () => {
-        manual.value = "";
-        update();
-        if (value === "name") name.focus();
-      });
     }
-    name.addEventListener("input", update);
+
+    function authorField(id, title) {
+      const block = element("div", null, "author-field");
+      const label = element("label", title);
+      const field = element("div", null, "field border small");
+      const input = element("input");
+      input.id = label.htmlFor = id;
+      input.autocomplete = "off";
+      input.spellcheck = false;
+      field.append(input);
+      const error = element("p", null, "field-error");
+      error.id = id + "-error";
+      error.setAttribute("aria-live", "polite");
+      input.setAttribute("aria-describedby", error.id);
+      block.append(label, field, error);
+      return {block, input, error};
+    }
+    const fields = element("div", null, "author-fields");
+    const name = authorField("manual-author-name", "作者显示名");
+    name.input.value = current.name ?? "";
+    name.input.maxLength = 65536;
+    name.input.placeholder = "可留空";
+    const identity = authorField("manual-author-identity", "身份字段");
+    identity.input.placeholder = "16 位十六进制字符";
+    fields.append(name.block, identity.block);
+    const help = element("p", null, "subtle");
+    help.id = "author-scope-help";
+    identity.input.setAttribute("aria-describedby", help.id + " " + identity.error.id);
+    const warning = element("p", "显示名将留空，无法按作者名匹配这份涂装。", "ui-notice");
+    warning.dataset.tone = "warning";
+    warning.setAttribute("role", "status");
+    warning.id = "author-empty-name";
+    const sources = element("details", null, "author-sources");
+    const summary = element("summary", "从存档中选择作者");
+    let selected = null;
+    const scope = () => choices.querySelector(":checked").value;
+
+    function update() {
+      const mode = scope();
+      name.block.hidden = mode === "identity";
+      identity.block.hidden = mode === "name";
+      warning.hidden = name.block.hidden || name.input.value !== "";
+      name.input.setAttribute("aria-describedby", warning.hidden ? name.error.id : name.error.id + " " + warning.id);
+      help.textContent = mode === "name" ? "保留 header 和 C_livery 中各自的身份字段。"
+        : "身份字段将同步写入 header 和 C_livery。";
+      const display = name.input.value;
+      const id = identity.input.value.trim();
+      const validId = /^[0-9a-f]{16}$/i.test(id);
+      const invalidName = !name.block.hidden && display !== "" &&
+        (!/[^\s\p{Cf}]/u.test(display) || /[\p{Cc}\p{Cs}]/u.test(display));
+      name.error.textContent = invalidName ? "请填写可见字符，或清空显示名。" : "";
+      identity.error.textContent = !identity.block.hidden && id && !validId ? "请输入 16 位字符，仅限 0–9、A–F。" : "";
+      for (const field of [name, identity]) field.input.setAttribute("aria-invalid", String(!!field.error.textContent));
+      if (invalidName || (mode !== "name" && !validId)) return onChange(null);
+      if (mode === "name") return onChange({scope: mode, name: display});
+      if (selected && id === selected.identity && (mode === "identity" || display === selected.name)) {
+        return onChange({scope: mode, name: selected.name, identity: selected.identity});
+      }
+      const request = {scope: mode, manual_identity: id.toUpperCase()};
+      if (mode === "both") request.name = display;
+      onChange(request);
+    }
+
     if (authors.length) {
-      sources.append(element("h3", "选择存档作者", "author-options-title"), ...authorTable(authors, author => {
+      sources.append(summary, ...authorTable(authors, author => {
+        if (!author) return;
         selected = author;
-        manual.value = "";
+        if (scope() !== "identity") name.input.value = author.name;
+        if (scope() !== "name") identity.input.value = author.identity;
+        sources.open = false;
         update();
+        (scope() === "identity" ? identity : name).input.focus();
       }));
-    } else sources.append(element("p", "没有可选的存档作者。", "subtle"));
-    if (allowManual) {
-      const label = element("label", "手动输入身份字段");
-      manual.id = label.htmlFor = "manual-author-identity";
-      manual.autocomplete = "off";
-      manual.spellcheck = false;
-      const field = element("div", null, "field border small author-search-field");
-      field.append(manual);
-      const help = element("p", "输入 16 位十六进制字符后，仅同步两处身份，保留显示名。", "subtle");
-      help.id = "manual-author-identity-help";
-      error.id = "manual-author-identity-error";
-      manual.setAttribute("aria-describedby", help.id + " " + error.id);
-      manual.addEventListener("input", () => {
-        radios.get("identity").checked = true;
-        selected = null;
-        const checked = sources.querySelector(".author-table input:checked");
-        if (checked) checked.checked = false;
-        update();
-      });
-      sources.append(label, help, field, error);
+      sources.querySelector(".author-search").autofocus = false;
     }
-    editor.append(choices, nameField, sources);
+    choices.addEventListener("change", update);
+    fields.addEventListener("input", () => {
+      const checked = sources.querySelector("input:checked");
+      if (checked) checked.checked = false;
+      update();
+    });
+    editor.append(choices, fields, help, warning);
+    if (authors.length) editor.append(sources);
     update();
     return editor;
   }
@@ -308,7 +324,7 @@ const MaterialUI = (() => {
         row.insertCell().textContent = author.identity;
         row.insertCell().textContent = author.source_count;
       }
-      count.textContent = matches.length ? matches.length + " 个身份" : "没有匹配的作者身份。";
+      count.textContent = matches.length ? matches.length + " 位存档作者" : "没有匹配的存档作者。";
     };
     populate();
     search.addEventListener("input", () => {
