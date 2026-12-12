@@ -32,7 +32,7 @@ class ImportTests(unittest.TestCase):
         self.enterContext(patch("review_liveries.game_running", return_value=False))
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve(strict=True)
         settings_environment = patch.dict(os.environ, {"LOCALAPPDATA": str(self.root / "local")})
         settings_environment.start()
         self.addCleanup(settings_environment.stop)

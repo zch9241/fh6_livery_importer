@@ -26,7 +26,7 @@ class LauncherTests(unittest.TestCase):
     def setUp(self):
         self.enterContext(patch("livery_metadata.online_car_names", return_value={}))
         self.enterContext(patch("import_liveries.game_running", return_value=False))
-        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory())).resolve(strict=True)
         self.enterContext(patch.dict(os.environ, {"LOCALAPPDATA": str(self.root / "local")}))
         self.enterContext(patch("livery_app.detect_saves", return_value=([], [])))
         self.source = self.root / "下载目录"

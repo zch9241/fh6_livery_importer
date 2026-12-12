@@ -107,7 +107,7 @@ class ReviewTests(unittest.TestCase):
         self.enterContext(patch("import_liveries.game_running", return_value=False))
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve(strict=True)
         self.downloads = self.root / "downloads"
         self.downloads.mkdir()
         self.save = self.root / "ContainersRoot"
