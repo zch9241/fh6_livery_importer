@@ -374,8 +374,8 @@ function readAuthorSave() {
   return runAuthor({...authorInputs(), action: "open", id});
 }
 
-function formatBytes(size) {
-  if (size == null) return "无法统计";
+function formatBytes(size, {exact = false} = {}) {
+  if (size == null) return "大小未知";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];
   let scaled = size;
   let index = 0;
@@ -384,7 +384,7 @@ function formatBytes(size) {
     index += 1;
   }
   const bytes = new Intl.NumberFormat().format(size) + " B";
-  return index ? `${scaled.toLocaleString(undefined, {maximumFractionDigits: 2})} ${units[index]}（${bytes}）` : bytes;
+  return index ? `${scaled.toLocaleString(undefined, {maximumFractionDigits: 2})} ${units[index]}${exact ? `（${bytes}）` : ""}` : bytes;
 }
 
 const cacheGroups = {
@@ -403,8 +403,10 @@ function objectType(item) {
 }
 
 async function loadCache(clearResults = false) {
+  if (toolDialog.open && toolDialog.querySelector(".cache-detail")) toolDialog.close();
   const request = ++cacheView.request;
   byId("cache-refresh").disabled = true;
+  byId("cache-groups").inert = true;
   if (clearResults) byId("cache-results").replaceChildren();
   message("cache-status", "正在读取缓存目录…");
   try {
@@ -418,41 +420,189 @@ async function loadCache(clearResults = false) {
     byId("cache-groups").replaceChildren();
     message("cache-status", error, true);
   } finally {
-    if (request === cacheView.request) byId("cache-refresh").disabled = false;
+    if (request === cacheView.request) {
+      byId("cache-refresh").disabled = false;
+      byId("cache-groups").inert = state.running;
+    }
   }
 }
 
-async function expandCacheItem(item, disclosure, contents) {
-  if (!disclosure.open || contents.dataset.loaded) return;
-  contents.dataset.loaded = "true";
-  contents.replaceChildren(node("p", "正在读取内部文件…"));
+function cacheTotal(items) {
+  let bytes = 0, unknown = 0;
+  for (const item of items) {
+    if (item.size == null) unknown++;
+    else bytes += item.size;
+  }
+  if (!unknown) return formatBytes(bytes);
+  if (unknown === items.length) return "大小未知";
+  return `已统计 ${formatBytes(bytes)}，另有 ${unknown} 项大小未知`;
+}
+
+function cacheTime(item) {
+  const time = Date.parse(item.created_at || "");
+  return Number.isNaN(time) ? "时间未知" : new Date(time).toLocaleString();
+}
+
+function buildCacheTree(files) {
+  const root = {path: "", kind: "directory", children: [], size: 0};
+  const index = new Map([["", root]]);
+  const issues = [];
+  for (const {path, kind, size} of files) {
+    if (typeof path !== "string" || /[\\:\0]/.test(path) || path.split("/").some(part => !part || part === "." || part === "..") ||
+        index.has(path) || !["directory", "file", "link"].includes(kind)) {
+      issues.push("路径重复或条目无效：" + path);
+      continue;
+    }
+    const name = path.slice(path.lastIndexOf("/") + 1);
+    const bytes = Number.isSafeInteger(size) && size >= 0 ? size : null;
+    if (kind === "file" && bytes === null) issues.push("文件大小未知：" + path);
+    index.set(path, {path, name, kind, children: [], size: kind === "directory" ? 0 : kind === "file" ? bytes : null});
+  }
+  for (const entry of index.values()) {
+    if (entry === root) continue;
+    const parent = index.get(entry.path.substring(0, entry.path.lastIndexOf("/")));
+    if (parent?.kind === "directory") parent.children.push(entry);
+    else issues.push("父目录缺失或类型错误：" + entry.path);
+  }
+  // Visit parents before children, then aggregate in reverse order without recursion.
+  const directories = [root];
+  for (const dir of directories) {
+    for (const child of dir.children) if (child.kind === "directory") directories.push(child);
+  }
+  for (const dir of directories.reverse()) {
+    for (const child of dir.children) {
+      if (child.kind === "link") continue;
+      dir.size = dir.size == null || child.size == null ? null : dir.size + child.size;
+    }
+    dir.children.sort((a, b) => (b.size ?? -1) - (a.size ?? -1) || a.name.localeCompare(b.name));
+  }
+  return {root, issues};
+}
+
+function cachePath(label, path) {
+  const line = node("div", undefined, "cache-path");
+  const copy = toolButton("复制", null, async () => {
+    try {
+      await navigator.clipboard.writeText(path);
+      feedback.textContent = "已复制";
+    } catch {
+      feedback.textContent = "复制失败，请手动复制路径";
+    }
+  });
+  copy.setAttribute("aria-label", "复制" + label);
+  const feedback = node("span");
+  feedback.setAttribute("role", "status");
+  line.append(node("span", label), node("span", path), copy, feedback);
+  return line;
+}
+
+function cacheSize(size) {
+  const text = node("span", formatBytes(size), "cache-size");
+  text.title = formatBytes(size, {exact: true});
+  return text;
+}
+
+function cacheTreeTable(root, total) {
+  const table = node("table", undefined, "cache-tree");
+  table.setAttribute("aria-label", "文件与目录占用");
+  const header = table.createTHead().insertRow();
+  for (const title of ["名称", "大小", "占用比例"]) header.append(node("th", title));
+  const body = table.createTBody();
+  const icons = {directory: "folder", file: "description", link: "link"};
+
+  function branch(directory, depth, after) {
+    const more = node("tr");
+    const next = toolButton("显示更多", null, appendFiles);
+    more.insertCell().colSpan = 3;
+    more.cells[0].append(next);
+    if (after) after.after(more);
+    else body.append(more);
+    let shown = 0;
+    function appendFiles() {
+      const focused = document.activeElement === next;
+      let first;
+      for (const entry of directory.children.slice(shown, shown + 100)) {
+        const row = node("tr");
+        row.dataset.depth = depth;
+        first ||= row;
+        const line = node("div", undefined, "cache-node");
+        line.style.setProperty("--depth", depth);
+        line.title = entry.path;
+        if (entry.children.length) {
+          const arrow = MaterialUI.icon("chevron_right");
+          const toggle = toolButton("", null, () => {
+            const open = toggle.getAttribute("aria-expanded") === "true";
+            if (open) {
+              while (Number(row.nextElementSibling?.dataset.depth) > depth) row.nextElementSibling.remove();
+            } else branch(entry, depth + 1, row);
+            toggle.setAttribute("aria-expanded", String(!open));
+          }, "transparent cache-toggle");
+          toggle.append(arrow);
+          toggle.setAttribute("aria-label", entry.path);
+          toggle.setAttribute("aria-expanded", "false");
+          line.append(toggle);
+        }
+        const name = node("span", entry.name);
+        name.setAttribute("aria-label", ({file: "文件", directory: "目录", link: "链接"})[entry.kind] + " " + entry.path);
+        line.append(MaterialUI.icon(icons[entry.kind]), name);
+        row.insertCell().append(line);
+        row.insertCell().append(entry.kind === "link" ? "—" : cacheSize(entry.size));
+        const share = row.insertCell();
+        if (total > 0 && entry.size != null) {
+          const percent = entry.size / total * 100;
+          const bar = node("span", undefined, "cache-bar");
+          bar.setAttribute("aria-hidden", "true");
+          bar.style.setProperty("--share", percent + "%");
+          const value = percent > 0 && percent < .1 ? "<0.1%" : percent.toFixed(1) + "%";
+          share.append(bar, node("span", value, "cache-percent"));
+        } else share.textContent = "—";
+        more.before(row);
+        shown++;
+      }
+      if (shown === directory.children.length) more.remove();
+      if (focused && first) {
+        first.tabIndex = -1;
+        first.focus();
+      }
+    }
+    more.dataset.depth = depth;
+    appendFiles();
+  }
+  branch(root, 0);
+  return table;
+}
+
+async function showCacheDetail(item, origin) {
+  const body = toolDialogBody(objectType(item) + "详情", "关闭", origin);
+  body.className = "cache-detail";
+  const request = cacheView.request;
+  const current = () => request === cacheView.request && toolDialog.open && body.isConnected;
+  const retry = toolButton("重新读取", null, () => showCacheDetail(item, origin));
+  const loading = node("p", "正在读取内部文件…");
+  loading.setAttribute("role", "status");
+  body.append(loading);
   try {
     const result = await api("cache/detail", {kind: item.kind, id: item.id});
-    if (!result.files.length) {
-      contents.replaceChildren(result.reason ? MaterialUI.errorDetails("内部文件读取失败", result.reason) : node("p", "目录中没有可列出的文件。", "muted"));
-      return;
-    }
-    const list = node("ul", undefined, "tool-file-list");
-    let shown = 0;
-    const more = toolButton("加载更多", "显示接下来的一组目录或文件", appendFiles);
-    contents.replaceChildren(list, more);
-    function appendFiles() {
-      const next = result.files.slice(shown, shown + 100);
-      for (const file of next) {
-        const label = file.kind === "link" ? "链接" : file.kind === "directory" ? "目录" : formatBytes(file.size);
-        const row = node("li");
-        row.append(node("span", label, "ui-badge"), node("span", file.path));
-        list.append(row);
-      }
-      shown += next.length;
-      more.hidden = shown === result.files.length;
-    }
-    appendFiles();
+    if (!current()) return;
+    const {root, issues} = buildCacheTree(result.files);
+    if (root.size !== result.size) issues.push("文件合计与对象大小不一致");
+    const complete = !issues.length && !result.reason && result.status === "ready" && result.size != null;
+    const facts = node("div", undefined, "cache-summary");
+    facts.append(node("strong", cacheTime(result)), cacheSize(result.size), node("span", cacheStatus[result.status]));
+    body.replaceChildren(facts, node("p", (item.kind === "backup" ? "备份 " : "批次 ") + result.name, "muted"),
+      node("p", "对象 ID " + result.id, "muted"), cachePath("路径", result.path));
+    if (result.account) body.append(cachePath("账号目录", result.account));
+    if (result.reason) body.append(MaterialUI.errorDetails("缓存对象异常", result.reason));
+    if (issues.length) body.append(MaterialUI.errorDetails("文件统计不完整", issues.join("\n")));
+    if (!complete) body.append(node("p", "无法确认完整占用，暂不显示比例。", "muted"), retry);
+    else if (result.size) body.append(node("p", "占用比例以整个对象的普通文件总大小为准。", "muted"));
+    if (root.children.length) body.append(cacheTreeTable(root, complete ? result.size : null));
+    else if (complete) body.append(node("p", "目录为空", "ui-empty"));
   } catch (error) {
-    delete contents.dataset.loaded;
-    contents.replaceChildren(MaterialUI.errorNotice("内部文件读取失败", error));
+    if (current()) body.replaceChildren(MaterialUI.errorNotice("内部文件读取失败", error), retry);
   }
 }
+
 
 function renderCache() {
   const container = byId("cache-groups");
@@ -463,9 +613,19 @@ function renderCache() {
     const heading = node("h3", labels.title);
     heading.id = "cache-" + kind + "-title";
     section.setAttribute("aria-labelledby", heading.id);
-    section.append(heading, details([["根目录", group.root]]));
-    if (group.error) section.append(MaterialUI.errorDetails(labels.title + "目录读取失败", group.error));
     const selectable = group.items.filter(deletable);
+    const summary = node("div", undefined, "cache-summary");
+    function metric(label, value) {
+      const block = node("div");
+      block.append(node("span", label, "muted"), node("strong", value));
+      return block;
+    }
+    const title = node("div", undefined, "cache-heading");
+    title.append(heading, node("span", group.error ? "读取不完整" : group.items.length + (kind === "backup" ? " 个备份" : " 个批次"), "muted"));
+    summary.append(metric("总占用", group.error ? "统计不完整" : cacheTotal(group.items)),
+      metric("可清理空间", group.error ? "暂不可清理" : cacheTotal(selectable)));
+    section.append(title, summary, cachePath("根目录", group.root));
+    if (group.error) section.append(MaterialUI.errorDetails(labels.title + "目录读取失败", group.error));
     const chosen = new Set(selectable.map(item => item.id).filter(key => cacheView.selected[kind].has(key)));
     cacheView.selected[kind] = chosen;
     const checks = new Map();
@@ -482,10 +642,15 @@ function renderCache() {
     const count = node("span", undefined, "muted");
     count.setAttribute("role", "status");
     const actions = node("div", undefined, "ui-action-row cache-actions");
-    actions.append(selectAll, clear, remove, count);
+    actions.append(selectAll, clear, count, remove);
     section.append(actions);
-    const list = node("ul", undefined, "tool-list");
-    for (const item of group.items) {
+    const list = node("ul", undefined, "tool-list cache-list");
+    const columns = node("li", undefined, "cache-columns muted");
+    columns.append(node("span", kind === "backup" ? "备份" : "暂存批次"), node("span", "大小"), node("span", "状态"));
+    list.append(columns);
+    const time = item => Number.isNaN(Date.parse(item.created_at)) ? -Infinity : Date.parse(item.created_at);
+    const items = [...group.items].sort((a, b) => time(b) - time(a) || a.name.localeCompare(b.name));
+    for (const item of items) {
       const row = node("li", undefined, "cache-row");
       const caption = node("label", undefined, "tool-choice");
       const check = node("input");
@@ -498,33 +663,35 @@ function renderCache() {
       });
       checks.set(item.id, check);
       const copy = node("span");
-      const timestamp = Date.parse(item.created_at || "");
-      const when = Number.isNaN(timestamp) ? "时间未知" : new Date(timestamp).toLocaleString();
-      const status = node("span", cacheStatus[item.status], "ui-badge");
+      const when = cacheTime(item);
+      const title = kind === "staging" && item.layout === "batch" ? when : objectType(item) + " " + when;
+      const status = node("span", cacheStatus[item.status], item.status === "ready" ? "muted" : "ui-badge");
       status.dataset.tone = ({busy: "warning", invalid: "error", partial: "warning"})[item.status] || "";
-      const facts = node("span", undefined, "cache-item-meta");
-      facts.append(node("span", objectType(item)), status, node("span", formatBytes(item.size)), node("span", when));
-      copy.append(node("strong", item.name), facts);
+      const name = node("span", item.name, "muted");
+      name.title = item.name;
+      copy.append(node("strong", title), name);
       caption.append(check, copy);
-      const disclosure = node("details");
-      const contents = node("div");
-      disclosure.append(node("summary", "路径与内部文件"), details([["路径", item.path], ["账号目录", item.account]]), contents);
-      disclosure.addEventListener("toggle", () => expandCacheItem(item, disclosure, contents));
-      row.append(caption);
-      if (item.reason) row.append(MaterialUI.errorDetails("缓存对象异常", item.reason));
-      row.append(disclosure);
+      const view = toolButton("详情", null, () => showCacheDetail(item, view));
+      view.setAttribute("aria-label", "详情 " + item.name);
+      view.setAttribute("aria-haspopup", "dialog");
+      row.append(caption, cacheSize(item.size), status, view);
       list.append(row);
     }
     if (group.items.length) section.append(list);
     else if (!group.error) section.append(node("p", "暂无缓存", "ui-empty"));
     container.append(section);
 
+    function selectedSize() {
+      const items = selectable.filter(item => chosen.has(item.id));
+      return (items.every(item => item.size != null) ? "共 " : "") + cacheTotal(items);
+    }
+
     function update() {
       for (const [key, check] of checks) check.checked = chosen.has(key);
       selectAll.disabled = !selectable.length || chosen.size === selectable.length;
       clear.disabled = !chosen.size;
       remove.disabled = !chosen.size || Boolean(group.error);
-      count.textContent = chosen.size ? `已选 ${chosen.size} 项` : "";
+      count.textContent = chosen.size ? `已选 ${chosen.size} 项，${selectedSize()}` : "未选择项目";
     }
     update();
   }
@@ -542,7 +709,7 @@ async function previewCache(kind, origin) {
     const list = node("ul", undefined, "tool-file-list");
     for (const item of result.items) {
       const row = node("li");
-      row.append(node("strong", item.name), details([["类型", objectType(item)], ["大小", formatBytes(item.size)],
+      row.append(node("strong", item.name), details([["类型", objectType(item)], ["大小", formatBytes(item.size, {exact: true})],
         ["路径", item.path], ["账号目录", item.account]]));
       list.append(row);
     }
@@ -551,7 +718,7 @@ async function previewCache(kind, origin) {
       () => deleteCache({kind, ids, token: result.token}), "border text-danger"));
     const impact = node("p", cacheGroups[kind].impact, "ui-notice");
     impact.dataset.tone = "warning";
-    body.replaceChildren(details([["本次删除", `${result.count} 项`], ["合计大小", formatBytes(result.size)]]),
+    body.replaceChildren(details([["本次删除", `${result.count} 项`], ["合计大小", formatBytes(result.size, {exact: true})]]),
       impact, list, actions);
   } catch (error) {
     status.replaceChildren(MaterialUI.errorNotice("删除范围核对失败", error));
@@ -568,21 +735,24 @@ async function deleteCache(request) {
   results.replaceChildren();
   try {
     const result = await api("cache/delete", request);
-    const list = node("ul", undefined, "tool-file-list");
+    const list = node("ul", undefined, "tool-file-list cache-results-list");
     for (const item of result.items) {
-      const removed = formatBytes(item.removed_bytes);
+      const removed = formatBytes(item.removed_bytes, {exact: true});
       const status = item.status === "deleted" ? "已删除" : "删除失败";
       const row = node("li");
       const badge = node("span", status, "ui-badge");
       badge.dataset.tone = item.status === "deleted" ? "success" : "error";
-      row.append(badge, details([["路径", item.path], ["已删除大小", removed]]));
+      const heading = node("div", undefined, "cache-result-heading");
+      heading.append(badge, node("strong", objectType(item)), node("span", "已删除大小 " + removed));
+      row.append(heading);
       if (item.reason) row.append(MaterialUI.errorDetails("删除失败原因", item.reason));
+      row.append(node("div", item.path, "cache-result-path"));
       list.append(row);
     }
     const summary = node("div", undefined, "ui-notice");
     summary.setAttribute("role", "status");
     summary.dataset.tone = result.deleted === result.items.length ? "success" : "warning";
-    summary.append(details([["已删除", `${result.deleted} / ${result.items.length} 项`], ["已统计空间", formatBytes(result.size)]]), list);
+    summary.append(details([["已删除", `${result.deleted} / ${result.items.length} 项`], ["已统计空间", formatBytes(result.size, {exact: true})]]), list);
     results.replaceChildren(summary);
     await loadCache();
   } catch (error) {
