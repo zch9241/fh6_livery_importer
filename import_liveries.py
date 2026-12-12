@@ -13,6 +13,7 @@ from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 from operator import attrgetter
 from pathlib import Path
+from time import sleep
 
 from dedupe_liveries import CHUNK_SIZE, LiveryFiles, check_path, locked_manifest, write_report
 from livery_cache_lock import cache_guard, path_digest
@@ -274,15 +275,28 @@ class SaveAccount:
             pending.mkdir()
             try:
                 self.prepare_backup(pending, progress)
-                try:
-                    rename_new(pending, self.backup)
-                except PermissionError as error:
-                    raise ImportBlocked(
-                        f"全量备份已校验，但无法在备份目录内完成重命名。{self.backup.parent}\n{error}"
-                    ) from error
+                self.publish_backup(pending)
             except BaseException:
                 shutil.rmtree(pending, ignore_errors=True)
                 raise
+
+    def publish_backup(self, pending: Path) -> None:
+        # Windows can deny a directory rename while a reader has a child file open.
+        delays = iter((0.05, 0.1, 0.2, 0.4, 0.8, 1.6))
+        while True:
+            try:
+                rename_new(pending, self.backup)
+                return
+            except OSError as error:
+                delay = next(delays, None)
+                if delay is None or getattr(error, "winerror", None) not in (5, 32, 33):
+                    if not isinstance(error, PermissionError):
+                        raise
+                    raise ImportBlocked(
+                        f"全量备份已校验，但无法在备份目录内完成重命名。{self.backup.parent}\n{error}"
+                    ) from error
+                sleep(delay)
+                self.check_idle()
 
     def prepare_backup(self, pending: Path, progress) -> None:
         before, before_signatures = snapshot(self.account, allow_links=True)

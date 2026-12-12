@@ -242,6 +242,43 @@ class SaveToolsTests(unittest.TestCase):
         self.assertIsNone(tool.list()["recovery"])
         self.assertFalse(tool.detail(self.key(tool))["undoable"])
 
+    @unittest.skipUnless(os.name == "nt", "Windows directory sharing semantics")
+    def test_backup_retries_while_manifest_is_open(self):
+        account = SaveAccount(self.save, self.backup, describe_save(self.save, copy=True), "batch-retry")
+        attempts = []
+
+        def publish(source, target):
+            attempts.append(source)
+            if len(attempts) == 1:
+                with (source / "manifest.json").open("rb"):
+                    rename_new(source, target)
+            else:
+                rename_new(source, target)
+
+        with patch("import_liveries.rename_new", side_effect=publish), patch("import_liveries.sleep") as wait:
+            manifest = account.backup_before_scan()
+        wait.assert_called_once()
+        self.assertEqual(attempts, [attempts[0]] * 2)
+        self.assertEqual(manifest, account.backup / "manifest.json")
+        self.assertEqual(account.verify_backup(account.backup)["entries"], snapshot(account.account)[0])
+
+    def test_backup_retry_is_bounded_and_never_overwrites(self):
+        account = SaveAccount(self.save, self.backup, describe_save(self.save, copy=True), "batch-busy")
+        busy = PermissionError("access denied")
+        busy.winerror = 5
+        with patch("import_liveries.rename_new", side_effect=busy) as publish, patch("import_liveries.sleep") as wait:
+            with self.assertRaisesRegex(ImportBlocked, "无法在备份目录内完成重命名"):
+                account.backup_before_scan()
+        self.assertEqual(publish.call_count, 7)
+        self.assertEqual(wait.call_count, 6)
+        self.assertEqual(list(account.backup.parent.iterdir()), [])
+        account.backup.mkdir()
+        with patch("import_liveries.sleep") as wait:
+            with self.assertRaises(FileExistsError):
+                account.backup_before_scan()
+        wait.assert_not_called()
+        self.assertEqual(list(account.backup.iterdir()), [])
+
     def test_backup_failure_preview_expiry_and_interruption(self):
         tool = self.author()
         before, _ = snapshot(self.save / FIRST)
