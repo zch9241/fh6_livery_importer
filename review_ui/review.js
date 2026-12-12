@@ -731,13 +731,14 @@ function renderSaveCandidate(item, content, actions) {
   } else if (item.reason) {
     content.append(errorDetails(labels[item.status], item.reason));
   }
+  const hasDecision = Boolean(item.action);
   const requiresOldChoice = Boolean(item.old_version_error);
   const mark = state.oldDraft || (requiresOldChoice ? null : state.report.decisions[item.id]);
   const controls = {
     oldDirectory: mark?.old_directory ?? null, oldSha256: mark?.old_sha256 ?? null, requiresOldChoice,
     summary: node("div", null, "decision-summary"),
-    blocked: state.busy || Boolean(item.save_conflict || item.batch_conflicts.length)
-      || item.status === "invalid_stage" || item.status === "skipped",
+    blocked: state.busy || hasDecision || Boolean(item.save_conflict || item.batch_conflicts.length)
+      || item.status === "invalid_stage",
   };
   if (requiresOldChoice) content.append(reviewWarning("旧版涂装校验失败", node("p", item.old_version_error)));
   controls.approve = button("加入待导入", () => requestReview({
@@ -747,7 +748,7 @@ function renderSaveCandidate(item, content, actions) {
   controls.approve.dataset.reviewFocus = "approve";
   controls.summary.setAttribute("aria-live", "polite");
   const decisions = node("div", null, "ui-action-row");
-  if (item.action && item.status !== "skipped") {
+  if (hasDecision) {
     const reset = button(resetReviewLabel,
       () => requestReview({candidate_id: item.id, action: "reset"}),
       "border ui-action compact", state.busy);
@@ -755,7 +756,10 @@ function renderSaveCandidate(item, content, actions) {
     if (requiresOldChoice) withHelp(reset, "重置后会清除待删除标记。");
     decisions.append(reset);
   }
-  decisions.append(exclusionButton(item), controls.approve);
+  const skip = button("不导入", () => requestReview({candidate_id: item.id, action: "skip"}),
+    "border ui-action compact", state.busy || hasDecision);
+  skip.dataset.reviewFocus = "exclude-" + item.id;
+  decisions.append(skip, controls.approve);
   actions.append(controls.summary, decisions);
   if (item.card) renderSaveComparison(item, controls, content);
   else {
@@ -778,7 +782,7 @@ function renderSave(focus = document.activeElement, previousId = state.id, advan
     const hasCandidates = state.report.candidates.length > 0;
     const empty = node("div", null, "ui-empty save-empty");
     empty.append(node("h2", emptyCandidateText()));
-    if (hasCandidates) empty.append(button("清除筛选", () => {
+    if (hasCandidates) empty.append(button("返回", () => {
       candidateSearch.value = "";
       state.filter = "all";
       renderSave(candidateSearch);
