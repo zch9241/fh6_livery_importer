@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import struct
 import tempfile
 import unicodedata
@@ -41,11 +42,19 @@ class HeaderMetadata:
     asset_id: str | None = None
     error: str = ""
     game_date: date | None = None
+    description: str = ""
+    kind: int | None = None
+    declared_layers: int | None = None
+    game_time: datetime | None = None
 
     def card_fields(self) -> dict:
         return {
             "name": self.name, "author": self.author, "header_author_identity": self.author_identity,
             "header_carid": self.carid, "metadata_error": self.error,
+            "header_version": 7, "header_kind": self.kind, "asset_id": self.asset_id,
+            "description": self.description, "header_layers": self.declared_layers,
+            "game_date": self.game_date.isoformat() if self.game_date else None,
+            "game_time": self.game_time.isoformat(" ", timespec="milliseconds") if self.game_time else None,
         }
 
     def identity(self) -> dict:
@@ -69,14 +78,16 @@ def parse_header(raw: bytes) -> HeaderMetadata:
     if not 8 <= len(raw) <= MAX_HEADER or uint(0) != 7:
         raise ValueError("仅支持 FH6 版本 7 的 header")
     name, offset = text(4)
-    _, offset = text(offset)  # Description
+    description, offset = text(offset)
     author_offset = offset + 20
     if author_offset + 8 > len(raw):
         raise ValueError("header 作者身份字段被截断")
-    info = HeaderMetadata(name, author_offset, raw[author_offset:author_offset + 8].hex().upper())
-    year, month, _, day = struct.unpack_from("<4H", raw, offset)
+    info = HeaderMetadata(name, author_offset, raw[author_offset:author_offset + 8].hex().upper(),
+                          description=description, kind=uint(offset + 16))
+    year, month, _, day, hour, minute, second, ms = struct.unpack_from("<8H", raw, offset)
     try:
         info.game_date = date(year, month, day)
+        info.game_time = datetime(year, month, day, hour, minute, second, ms * 1000)
     except ValueError:
         pass
     try:
@@ -86,11 +97,12 @@ def parse_header(raw: bytes) -> HeaderMetadata:
         return info
 
     marker = info.author_end + 28
-    has_car = uint(author_offset - 4) == 3
+    has_car = info.kind in (3, 4, 5)
     trailer_tag = raw[marker:marker + 2]
     # Car liveries use the same ID offsets with these three observed trailer tags.
     supported = trailer_tag == b"\x01\x02" or (has_car and trailer_tag in (b"\x01\x00", b"\x00\x02"))
     if supported and len(raw) >= marker + (33 if has_car else 29):
+        info.declared_layers = uint(marker + 9)
         asset_offset = marker + 13
         if has_car:
             info.carid = uint(asset_offset)
@@ -141,6 +153,8 @@ def with_author(original: bytes, author: dict) -> bytes:
             or not isinstance(identity := author.get("identity"), str) or len(identity) != 16):
         raise ValueError("作者身份格式无效。")
     before = checked_header(original)
+    if before.kind in (4, 5):
+        raise ValueError("基础和拍卖涂装仅支持读取。")
     encoded = author["name"].encode("utf-16le")
     updated = (
         original[:before.author_offset] + bytes.fromhex(identity)
@@ -154,6 +168,41 @@ def author_key(name: str | None) -> str | None:
     if name and any(not char.isspace() and unicodedata.category(char) != "Cf" for char in name):
         return name.strip().casefold()
     return None
+
+
+def author_diagnostics(name: str | None, header: str | None, body: str | None) -> dict:
+    """Offline structure only. A matching prefix says nothing about account ownership."""
+    def status(value):
+        if value is None:
+            return "unreadable"
+        if value == "0" * 16:
+            return "missing"
+        return "matched" if re.fullmatch(r"[0-9A-Fa-f]{12}0900", value) else "unexpected"
+
+    return {"name_missing": name is not None and author_key(name) is None,
+            "header": status(header), "body": status(body),
+            "same": header == body if header is not None and body is not None else None}
+
+
+def author_change(before: dict, selection: dict, authors: list[dict]) -> dict:
+    """Resolve an explicit edit against the current pair. Legacy requests select both."""
+    if not isinstance(selection, dict):
+        raise ValueError("请选择要修改的作者字段。")
+    scope = selection.get("scope", "both")
+    if scope == "name":
+        name = selection.get("name")
+        if (set(selection) != {"scope", "name"} or not isinstance(name, str) or not author_key(name)
+                or any(unicodedata.category(c) in ("Cc", "Cs") for c in name)
+                or len(name.encode("utf-16le")) > 65536 * 2):
+            raise ValueError("请填写有效的作者显示名。")
+        return {**before, "name": name}
+    if scope not in ("both", "identity") or set(selection) - {"name", "identity", "scope"}:
+        raise ValueError("作者修改范围无效。")
+    pair = {key: selection.get(key) for key in ("name", "identity")}
+    if not any(all(item[k] == v for k, v in pair.items()) for item in authors):
+        raise ValueError("所选作者身份已无法从当前存档核实，请重新选择。")
+    return {"name": pair["name"] if scope == "both" else before["name"],
+            "identity": pair["identity"], "body_identity": pair["identity"]}
 
 
 def save_authors(save_root: Path) -> tuple[list[dict], list[dict[str, str]]]:
@@ -326,12 +375,15 @@ class StagedAuthorEdits:
     def edit_record(self, entry: dict, original: dict, updated: dict, edited_at: str) -> dict:
         author = checked_header(updated["header"]).identity()
         before, after = verify_author_change(original["header"], updated["header"], author)
-        previous_body = verify_livery_author(
-            original["C_livery"], updated["C_livery"], int(entry["carid"]), after.author_identity,
-        )
+        carid = int(entry["carid"])
+        body = read_livery_payload(updated["C_livery"], carid).author_identity
+        previous_body = verify_livery_author(original["C_livery"], updated["C_livery"], carid, body)
+        if body != after.author_identity and (before.author_identity != after.author_identity
+                                              or original["C_livery"] != updated["C_livery"]):
+            raise ValueError("修改身份时必须同步两个作者身份字段。")
         return {
             "before": {**before.identity(), "body_identity": previous_body},
-            "after": {**after.identity(), "body_identity": after.author_identity},
+            "after": {**after.identity(), "body_identity": body},
             "sha256": author_digests(updated), "asset_id": after.asset_id, "edited_at": edited_at,
         }
 
@@ -344,10 +396,19 @@ class StagedAuthorEdits:
             name: current[name] if current_digests[name] == entry["sha256"][name] else self.backup(entry, name)
             for name in AUTHOR_FILES
         }
-        updated = original if author is None else {
-            "header": with_author(original["header"], author),
-            "C_livery": with_livery_author(original["C_livery"], int(entry["carid"]), author["identity"]),
-        }
+        updated = original
+        if author is not None:
+            header = {key: author[key] for key in ("name", "identity")}
+            updated = {
+                "header": with_author(current["header"], header),
+                "C_livery": with_livery_author(current["C_livery"], int(entry["carid"]),
+                                               author.get("body_identity", author["identity"])),
+            }
+            # Reuse the original compressed bytes when undoing an earlier identity edit.
+            if (current["C_livery"] != updated["C_livery"]
+                    and read_livery_payload(updated["C_livery"], int(entry["carid"])).data
+                    == read_livery_payload(original["C_livery"], int(entry["carid"])).data):
+                updated["C_livery"] = original["C_livery"]
         if updated == current:
             return
         folder = self.root / entry["id"]

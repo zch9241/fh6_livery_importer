@@ -250,7 +250,30 @@ function pathDisclosure(id, label, path) {
   return details;
 }
 
-function showCard(card, {title, source, tools = [], actions = [], fields = [], removable}) {
+function cardStats(card) {
+  if (!card) return [];
+  const count = card.body?.stored_layers ?? card.vinyl_layers;
+  return [["日期", card.game_date || "未知"], ["纹饰", count == null ? "无法统计" : count.toLocaleString()]];
+}
+
+function identityRows(card) {
+  if (card.diagnostics?.same && card.diagnostics.header === "matched" && !card.metadata_error) {
+    return [["作者身份", identityValue(card.header_author_identity)]];
+  }
+  return [["header 身份字段", identityValue(card.header_author_identity)],
+    ["C_livery 身份字段", identityValue(card.body_author_identity)]];
+}
+
+function duplicateStatus(comparisons, item) {
+  if (item?.sources?.length > 1) return "解包查重时合并了 " + item.sources.length + " 份相同涂装";
+  if (!comparisons?.length) return "无同车对照";
+  if (comparisons.some(c => c.same_files?.length === 3)) return "三份文件完全相同";
+  if (comparisons.some(c => c.same_files?.includes("C_livery"))) return "存在相同正文";
+  if (comparisons.some(c => c.unavailable_files?.length)) return "部分文件无法核对";
+  return "未发现相同正文";
+}
+
+function showCard(card, {title, source, tools = [], actions = [], fields = [], removable, comparisons}) {
   const element = node("article", null, "card compare-card ui-panel no-margin");
   const toolbar = node("div", null, "card-toolbar");
   toolbar.append(node("h3", title), ...tools);
@@ -260,19 +283,15 @@ function showCard(card, {title, source, tools = [], actions = [], fields = [], r
   media.append(image);
   const body = node("div", null, "card-body");
   const name = card.name?.trim() ? card.name : card.target_name;
-  const issues = [card.metadata_error, card.vinyl_error].filter(Boolean);
-  if (card.header_author_identity != null && card.body_author_identity != null
-      && card.header_author_identity !== card.body_author_identity) {
-    issues.push("header 与 C_livery 的作者身份字段不同。");
-  }
+  const issues = [card.metadata_error, card.vinyl_error, ...MaterialUI.metadataIssues(card)].filter(Boolean);
   const technical = detailsButton("技术详情", name, "details-" + title, () => ({
     fields: [...fields, ["作者", authorValue(card.author)],
-      ["header 身份字段", identityValue(card.header_author_identity)],
-      ["C_livery 身份字段", identityValue(card.body_author_identity)],
+      ...identityRows(card), ...MaterialUI.metadataRows(card),
+      ["重复核对", duplicateStatus(comparisons ?? removable?.comparisons, removable)],
       ["目录", card.target_name], ["来源", source]],
-    issues, removable,
-  }), Boolean(card.metadata_error));
-  body.append(node("h4", name), detailFields([["作者", authorValue(card.author)]]), ...actions, technical);
+    issues, removable, extra: [MaterialUI.metadataExtras(card)],
+  }), Boolean(issues.length));
+  body.append(node("h4", name), detailFields([["作者", authorValue(card.author)], ...cardStats(card)]), ...actions, technical);
   element.append(toolbar, media, body);
   return element;
 }
@@ -479,19 +498,22 @@ function galleryCard(item, candidates) {
   const inactive = ["removed", "imported", "reverted"].includes(item.status);
   const model = candidateModel(item);
   const author = item.card && !["imported", "reverted"].includes(item.status) ? authorValue(item.card.author) : "无法读取";
-  const fields = detailFields([["车型", model], ["作者", author]]);
+  const fields = detailFields([["车型", model], ["作者", author], ...(!inactive ? cardStats(item.card) : [])]);
   fields.className = "gallery-card-fields no-margin";
   body.append(fields);
+  const issues = [item.reason, item.card?.metadata_error, item.card?.vinyl_error,
+    ...(item.card && !inactive ? MaterialUI.metadataIssues(item.card) : [])].filter(Boolean);
   const technical = detailsButton("详情", name, "gallery-details-" + item.id, () => {
     const fields = [["候选编号", item.id], ["车型", model], ["作者", typeof author === "string" ? author : author.cloneNode(true)],
       ["目标目录", directory], ["来源", sourcesFor(item)]];
     if (item.car_name) fields.push(["车辆 ID", formatCarid(item.carid)]);
     if (item.card && !inactive) {
-      fields.push(["header 身份字段", identityValue(item.card.header_author_identity)],
-        ["C_livery 身份字段", identityValue(item.card.body_author_identity)]);
+      fields.push(...identityRows(item.card), ["重复核对", duplicateStatus(item.comparisons, item)],
+        ...MaterialUI.metadataRows(item.card));
     }
-    return {fields, issues: [item.reason, item.card?.metadata_error].filter(Boolean), removable: inactive ? null : item};
-  }, Boolean(item.card?.metadata_error && !item.reason));
+    return {fields, issues, removable: inactive ? null : item,
+      extra: !inactive && item.card ? [MaterialUI.metadataExtras(item.card)] : []};
+  }, Boolean(issues.length && !item.reason));
   if (item.batch_conflicts.length) body.append(node("p", "同名目录冲突", "gallery-alert danger"));
   if (!inactive) {
     const actions = node("div", null, "ui-action-row gallery-actions");
@@ -686,7 +708,7 @@ function renderSaveComparison(item, controls, content) {
     if (card.unavailable_files.length) markArea.append(node("p", "部分文件无法读取，无法标记待删除。", "subtle danger"));
     else if (!controls.blocked) markArea.append(node("p", "加入待导入时保存标记。", "subtle"));
     const savedCard = showCard(card, {title: "已有涂装", source: state.report.save_path + "\\" + name,
-      tools: [sourceControl, mark], actions: markArea.childElementCount ? [markArea] : []});
+      comparisons: [selected], tools: [sourceControl, mark], actions: markArea.childElementCount ? [markArea] : []});
     if (pair.children.length === 2) pair.lastElementChild.replaceWith(savedCard);
     else pair.append(savedCard);
     score.replaceChildren(comparisonScore(selected, item.card));
@@ -832,7 +854,7 @@ function formatCarid(carid) {
 }
 
 function authorSnapshot(title, author) {
-  const section = node("section", null, "author-snapshot");
+  const section = node("section", null, "author-snapshot no-margin");
   section.append(node("h4", title), detailFields([
     ["作者", authorValue(author.name)],
     ["header 身份字段", identityValue(author.identity)],
@@ -862,12 +884,13 @@ function showAuthorDialog(item, restore = false) {
   };
   const diff = node("div", null, "author-diff");
   let selected = restore ? item.author_edit.before : null;
+  let request;
   const confirm = button(restore ? "确认还原作者" : "确认修改作者", () => {
     if (!selected) return;
     let authorFields = {};
     if (!restore) {
-      authorFields = selected.manual ? {manual_identity: selected.identity}
-        : {author_name: selected.name, author_identity: selected.identity};
+      authorFields = request.manual_identity ? request
+        : {scope: request.scope, author_name: request.name, author_identity: request.identity};
     }
     authorDialog.close();
     requestReview({
@@ -884,43 +907,16 @@ function showAuthorDialog(item, restore = false) {
       && current.body_identity === selected.body_identity);
   };
   if (!restore) {
-    const label = node("label", "手动输入身份字段");
-    const field = node("div", null, "field border small author-search-field");
-    const input = node("input");
-    input.id = label.htmlFor = "manual-author-identity";
-    input.autocomplete = "off";
-    input.spellcheck = false;
-    const help = node("p", "输入 16 位十六进制字符，沿用当前作者名。", "subtle");
-    help.id = "manual-author-identity-help";
-    const error = node("p", null, "subtle danger");
-    error.id = "manual-author-identity-error";
-    error.setAttribute("aria-live", "polite");
-    input.setAttribute("aria-describedby", `${help.id} ${error.id}`);
-    input.addEventListener("input", () => {
-      const checked = authorDialog.querySelector(".author-table input:checked");
-      if (checked) checked.checked = false;
-      const value = input.value.trim();
-      const valid = /^[0-9a-fA-F]{16}$/.test(value);
-      const identity = value.toUpperCase();
-      selected = valid ? {name: current.name, identity, body_identity: identity, manual: true} : null;
-      const invalid = Boolean(value) && !valid;
-      input.setAttribute("aria-invalid", String(invalid));
-      error.textContent = invalid ? "请输入恰好 16 位字符，仅限 0–9、A–F。" : "";
+    authorDialog.append(MaterialUI.authorEditor(state.report.metadata.authors, current, change => {
+      request = change;
+      selected = null;
+      if (change) {
+        const id = change.manual_identity ?? change.identity;
+        selected = change.scope === "name" ? {...current, name: change.name}
+          : {name: change.scope === "both" ? change.name : current.name, identity: id, body_identity: id};
+      }
       showDifference();
-    });
-    const authors = state.report.metadata.authors;
-    if (authors.length) {
-      authorDialog.append(node("h3", "选择存档作者", "author-options-title"));
-      authorDialog.append(...MaterialUI.authorTable(authors, author => {
-        input.value = "";
-        input.removeAttribute("aria-invalid");
-        error.textContent = "";
-        selected = author ? {...author, body_identity: author.identity} : null;
-        showDifference();
-      }));
-    }
-    field.append(input);
-    authorDialog.append(label, help, field, error);
+    }, true));
   }
   showDifference();
   const actions = node("div", null, "ui-action-row ui-dialog-actions");
@@ -995,30 +991,27 @@ function renderMetadata() {
     const title = node("div", null, "metadata-card-head");
     title.append(node("h3", candidateName(item)));
     if (edit) title.append(authorStatus);
-    const fields = detailFields([["车型", preview.car_name || candidateModel(item)], ["作者", authorValue(card.author)]]);
+    const fields = detailFields([["车型", preview.car_name || candidateModel(item)], ["作者", authorValue(card.author)],
+      ...cardStats(card)]);
     fields.className = "metadata-fields";
     body.append(title, fields);
-    const warnings = [];
+    const warnings = MaterialUI.metadataIssues(card);
     if (card.metadata_error) warnings.push(card.metadata_error);
     if (preview.header_carid == null && !card.metadata_error) warnings.push("header 未包含车型编号。");
     if (preview.header_carid != null && Number(preview.directory_carid) !== preview.header_carid) {
       warnings.push("目录与 header 的 carid 不一致。");
     }
-    if (card.body_author_identity == null && card.vinyl_error) warnings.push(card.vinyl_error);
-    if (card.header_author_identity != null && card.body_author_identity != null
-        && card.header_author_identity !== card.body_author_identity) {
-      warnings.push("header 与 C_livery 的作者身份字段不同。");
-    }
+    if (card.vinyl_error) warnings.push(card.vinyl_error);
     const authorIssue = card.author == null || isBlankAuthor(card.author) || preview.author_identity_differs;
     const authorCheck = authorCheckResult(card, preview);
     if (authorIssue) warnings.push(authorCheck);
     const technical = detailsButton("技术详情", candidateName(item), "metadata-details-" + item.id, () => {
       const fields = [["车型", preview.car_name || candidateModel(item)], ["作者", authorValue(card.author)],
         ["来源", sourcesFor(item)], ["目录", item.target_name], ["目录车辆 ID", formatCarid(preview.directory_carid)],
-        ["header 车辆 ID", formatCarid(preview.header_carid)], ["header 身份字段", identityValue(card.header_author_identity)],
-        ["C_livery 身份字段", identityValue(card.body_author_identity)]];
+        ["header 车辆 ID", formatCarid(preview.header_carid)], ...identityRows(card),
+        ["重复核对", duplicateStatus(item.comparisons, item)], ...MaterialUI.metadataRows(card)];
       if (!authorIssue) fields.push(["核对结果", authorCheck]);
-      const extra = [];
+      const extra = [MaterialUI.metadataExtras(card)];
       if (edit) {
         const diff = node("div", null, "author-diff");
         diff.append(authorSnapshot("修改前", edit.before), authorSnapshot("修改后", edit.after));
@@ -1028,7 +1021,7 @@ function renderMetadata() {
     }, Boolean(warnings.length));
     const actions = node("div", null, "ui-action-row metadata-actions");
     const modify = button("修改作者", () => showAuthorDialog(item), "tonal ui-action compact",
-      state.busy || Boolean(card.metadata_error) || card.body_author_identity == null);
+      state.busy || Boolean(card.metadata_error) || card.header_kind !== 3 || card.body_author_identity == null);
     modify.dataset.reviewFocus = "author-edit-" + item.id;
     actions.append(modify);
     if (edit) {
@@ -1601,7 +1594,8 @@ async function requestReview(choice) {
         open_metadata: "",
         open_import: "",
         reopen_metadata: "",
-        edit_author: "暂存 header 和 C_livery 的作者身份已同步并通过校验。",
+        edit_author: choice.scope === "name" ? "已修改暂存涂装的作者显示名，两处身份保持不变。"
+          : "暂存涂装的作者身份已同步并通过校验。",
         restore_author: "暂存 header 和 C_livery 已恢复为原始内容。",
       };
       notice.textContent = messages[choice.action] ?? "审核决定已保存。";

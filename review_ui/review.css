@@ -485,7 +485,9 @@ article.metadata-card, .metadata-card .card-body { display: flex; flex-direction
 .metadata-actions { margin-block-start: var(--ui-space-1); }
 .author-diff { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--ui-space-3); margin-block: var(--ui-space-3); }
 .author-snapshot { overflow-wrap: anywhere; padding: var(--ui-space-3); background: var(--surface-container-low); border: 1px solid var(--outline-variant); border-radius: var(--ui-radius-panel); }
-.author-snapshot h4 { margin-block-end: var(--ui-space-2); }
+.author-snapshot h4 { margin: 0 0 var(--ui-space-2); font-size: var(--ui-text-card); font-weight: 600; }
+.author-snapshot dl { margin: 0; }
+.author-snapshot dt { color: var(--on-surface-variant); }
 #author-dialog { --ui-dialog-width: 45rem; }
 #author-failures-dialog { --ui-dialog-width: 56rem; }
 #batch-comparison { --ui-dialog-width: 72rem; }

@@ -136,6 +136,11 @@ async function selectLivery(row) {
   try {
     const detail = await api("author/detail", {...authorInputs(), target: row.id});
     if (request !== authorView.detailRequest) return;
+    authorView.detail = detail;
+    byId("author-selected").append(details([
+      ["header 身份字段", detail.identity ?? "无法读取"],
+      ["C_livery 身份字段", detail.body_identity ?? "无法读取"],
+    ]));
     const errors = Object.entries(detail.errors)
       .filter(([field]) => field !== "thumbnail" && field !== "author")
       .map(([field, error]) => `${field}（${error}）`);
@@ -148,12 +153,16 @@ async function selectLivery(row) {
   }
 }
 
+function rowIssues(row) {
+  return [...new Set([...row.author_issues, ...MaterialUI.authorIssues(row.diagnostics)])];
+}
+
 function renderLiveries(selection = authorView.selected?.id) {
   if (!authorView.data) return;
   const query = byId("author-filter").value.trim().toLocaleLowerCase();
   const errorsOnly = byId("author-errors-only").checked;
   const rows = authorView.data.rows.filter(row =>
-    (!errorsOnly || row.author_issues.length) && [row.name, row.car, row.carid, row.author, row.directory]
+    (!errorsOnly || rowIssues(row).length) && [row.name, row.car, row.carid, row.author, row.directory]
       .some(value => String(value ?? "").toLocaleLowerCase().includes(query)));
   const total = Math.max(1, Math.ceil(rows.length / pageSize));
   authorView.page = Math.max(0, Math.min(authorView.page, total - 1));
@@ -179,16 +188,19 @@ function renderLiveries(selection = authorView.selected?.id) {
     radio.checked = row.id && row.id === authorView.selected?.id;
     radio.addEventListener("change", () => selectLivery(row));
     const copy = node("span");
-    const authorStyle = row.author_issues.length ? "field-error" : "muted";
+    const issues = rowIssues(row);
+    const authorStyle = issues.length ? "field-error" : "muted";
     copy.append(node("strong", liveryLabel(row.name)), node("span", carLabel(row), "muted"),
       node("span", `作者 ${authorLabel(row.author)}`, authorStyle));
+    if (row.game_date) copy.append(node("span", row.game_date, "muted"));
+    if (row.layers != null) copy.append(node("span", "纹饰 " + row.layers, "muted"));
     if (!row.id) copy.append(node("span", row.directory, "muted"));
     caption.append(radio, copy);
     const view = toolButton("查看元数据", null, () => showLiveryMetadata(row, view));
     view.setAttribute("aria-haspopup", "dialog");
     view.disabled = !row.id;
     item.append(caption, view);
-    if (row.author_issues.length) item.append(MaterialUI.errorDetails("作者字段异常", row.author_issues.join("\n")));
+    if (issues.length) item.append(MaterialUI.errorDetails("作者字段异常", issues.join("\n")));
     list.append(item);
   }
 }
@@ -217,13 +229,19 @@ async function showLiveryMetadata(row, origin) {
     const detail = await api("author/detail", inputs);
     if (!toolDialog.open || !body.isConnected) return;
     const errors = detail.errors;
-    body.replaceChildren(liveryThumbnail(inputs, detail.name, errors.thumbnail), details([
+    const fields = details([
       ["车型", carLabel(row)], ["涂装名", liveryLabel(detail.name)], ["目录", detail.path],
       ["作者显示名", authorLabel(detail.author)],
       ["header 作者身份字段", detail.identity ?? "无法读取"],
       ["C_livery 作者身份字段", detail.body_identity ?? "无法读取"],
-      ["资源标识", detail.asset_id],
-    ]));
+      ["header 车辆 ID", detail.header_carid], ["正文车辆 ID", detail.body?.carid],
+      ["列表扫描时相同正文", row.other_identical_bodies == null ? "无法核对" : "另有 " + row.other_identical_bodies + " 份"],
+      ...MaterialUI.metadataRows(detail),
+    ]);
+    fields.className = "tool-metadata";
+    body.replaceChildren(liveryThumbnail(inputs, detail.name, errors.thumbnail), fields, MaterialUI.metadataExtras(detail));
+    const warnings = MaterialUI.metadataIssues(detail);
+    if (warnings.length) body.prepend(MaterialUI.errorDetails("需要核对", warnings.join("\n")));
     const issues = Object.entries(errors).filter(([key, reason]) => key !== "thumbnail" && reason);
     if (issues.length) body.append(MaterialUI.errorDetails("元数据读取异常", issues.map(([key, reason]) => `${key}：${reason}`).join("\n")));
   } catch (error) {
@@ -234,7 +252,7 @@ async function showLiveryMetadata(row, origin) {
 async function chooseSaveAuthor() {
   const row = authorView.selected;
   if (!row || state.running || byId("author-change").disabled) return;
-  const body = toolDialogBody("选择作者身份", "取消", byId("author-change"));
+  const body = toolDialogBody("修改作者", "取消", byId("author-change"));
   const status = node("div", "正在读取存档作者…");
   status.setAttribute("role", "status");
   body.append(status);
@@ -243,10 +261,12 @@ async function chooseSaveAuthor() {
     if (!toolDialog.open || !body.isConnected) return;
     let selected = null;
     const preview = toolButton("预览", "核对将写入的作者显示名、身份字段和全量备份范围", () => {
-      if (selected) previewAuthor(row, "change", {name: selected.name, identity: selected.identity});
+      if (selected) previewAuthor(row, "change", selected);
     }, "primary");
     preview.disabled = true;
-    body.replaceChildren(...MaterialUI.authorTable(authors, author => {
+    const detail = authorView.detail;
+    body.replaceChildren(authorValues("当前作者", {name: detail.author, identity: detail.identity,
+      body_identity: detail.body_identity}), MaterialUI.authorEditor(authors, {name: detail.author}, author => {
       selected = author;
       preview.disabled = !author;
     }));
@@ -260,14 +280,14 @@ async function chooseSaveAuthor() {
     const actions = node("div", undefined, "ui-action-row ui-dialog-actions");
     actions.append(preview);
     body.append(actions);
-    body.querySelector("input[type='search']")?.focus();
+    body.querySelector("input[name='author-scope']:checked")?.focus();
   } catch (error) {
     status.replaceChildren(MaterialUI.errorNotice("存档作者列表读取失败", error));
   }
 }
 
 function authorValues(title, values) {
-  const column = node("section", undefined, "inset");
+  const column = node("section", undefined, "inset author-values no-margin");
   column.append(node("h3", title), details([
     ["作者显示名", authorLabel(values.name)], ["header 作者身份字段", values.identity],
     ["C_livery 作者身份字段", values.body_identity],

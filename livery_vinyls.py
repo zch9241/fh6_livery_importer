@@ -24,6 +24,12 @@ GroupTransform = tuple[float, float, float, float]
 class Vinyls:
     counts: Counter[bytes]
     total: int
+    groups: int = 0
+    masks: int = 0
+    logos: int = 0
+
+    def statistics(self) -> dict:
+        return {"tree_layers": self.total, "groups": self.groups, "masks": self.masks, "logos": self.logos}
 
 
 @dataclass(frozen=True)
@@ -33,6 +39,39 @@ class LiveryPayload:
     @property
     def author_identity(self) -> str:
         return self.data[AUTHOR_IDENTITY].hex().upper()
+
+    def metadata(self) -> dict:
+        """Read optional FH6 sections independently of the artwork fingerprint parser."""
+        data = self.data
+        version, state, _, car, category = struct.unpack_from("<5I", data, 4)
+        info, = struct.unpack_from("<I", data, 30)
+        result = {"version": version, "source_state": state, "carid": car, "category": category,
+                  "info_version": info}
+        if info != 19:
+            return result
+        end = FH6_ARTWORK_OFFSET + struct.unpack_from("<I", data, FH6_ARTWORK_OFFSET - 4)[0]
+        if (data[FH6_ARTWORK_OFFSET:FH6_ARTWORK_OFFSET + 4] != b"gyvl" or end < FH6_ARTWORK_OFFSET + 4
+                or end + 52 > len(data) or data[end:end + 4] != b"yrvl"):
+            result["section_error"] = "无法读取正文分面计数。"
+            return result
+        *sections, contributors = struct.unpack_from("<12I", data, end + 4)
+        result.update(sections=sections, stored_layers=sum(sections), contributors=contributors,
+                      paint_error="车漆记录缺失或格式不受支持。")
+        start = end + 56 + contributors * 8
+        if data[end + 52:end + 56] != b"yrvl" or start + 10 > len(data):
+            return result
+        flag, kind, count = struct.unpack_from("<BBH", data, start)
+        panels = start + 10 + count * 27
+        if flag > 1 or kind != 2 or not 0 < count <= 256 or panels + 4 > len(data):
+            return result
+        panel_count, = struct.unpack_from("<I", data, panels)
+        tail = panels + 4 + panel_count * 8
+        if data[tail:tail + 4] != b"yrvl":
+            return result
+        del result["paint_error"]
+        result.update(paint_records=count, panels=panel_count,
+                      custom_paint=any(data[i + 9] or data[i + 14] for i in range(start + 10, panels, 27)))
+        return result
 
     def read_vinyls(self) -> Vinyls:
         offset = FH6_ARTWORK_OFFSET
@@ -92,6 +131,7 @@ class ArtworkReader:
         self.data = data
         self.layers: list[bytes] = []
         self.steps = len(data)
+        self.groups = self.masks = self.logos = 0
 
     def read(self) -> Vinyls:
         offset = 0
@@ -99,9 +139,9 @@ class ArtworkReader:
             offset = self.group(offset, surface, (0.0, 0.0, 1.0, 1.0), 0)
         if offset != len(self.data):
             raise ValueError("纹饰区包含未识别的尾部数据")
-        return Vinyls(Counter(self.layers), len(self.layers))
+        return Vinyls(Counter(self.layers), len(self.layers), self.groups, self.masks, self.logos)
 
-    def group(self, start: int, surface: int, parent: GroupTransform, depth: int) -> int:
+    def group(self, start: int, surface: int, parent: GroupTransform, depth: int, masked=False) -> int:
         self.steps -= 1
         if depth > 64 or self.steps < 0 or start + 23 > len(self.data):
             raise ValueError(f"纹饰分组长度无效，偏移 0x{start:X}")
@@ -132,23 +172,27 @@ class ArtworkReader:
         # FH6 stores group rotation in descendant placements. The surface root is a panel frame.
         transform = (px + x * psx, py + y * psy, sx * psx, sy * psy) if depth else parent
         checkpoint = len(self.layers)
+        self.groups += int(depth > 0)
+        masked = masked or bool(flags & 0x40)
+        stats = self.groups, self.masks, self.logos
         leads = (0, 1) if depth and count and data[first_child:first_child + 1] in (b"\0", b"\1") else (0,)
         for lead in leads:
             cursor = first_child + lead
             try:
                 for child in range(count):
                     if bitmap[child // 8] & (1 << (child % 8)):
-                        cursor = self.group(cursor, surface, transform, depth + 1)
+                        cursor = self.group(cursor, surface, transform, depth + 1, masked)
                     else:
-                        cursor = self.shape(cursor, surface, transform)
+                        cursor = self.shape(cursor, surface, transform, masked)
                 return cursor
             except ValueError:
                 del self.layers[checkpoint:]
+                self.groups, self.masks, self.logos = stats
                 if lead == leads[-1]:
                     raise
         raise AssertionError("No vinyl group frame attempted")
 
-    def shape(self, offset: int, surface: int, parent: GroupTransform) -> int:
+    def shape(self, offset: int, surface: int, parent: GroupTransform, masked=False) -> int:
         self.steps -= 1
         end = offset + 1 + PLACEMENT.size
         if self.steps < 0 or end > len(self.data) or self.data[offset] != 2:
@@ -168,6 +212,8 @@ class ArtworkReader:
             raise ValueError(f"纹饰图层坐标超出范围，偏移 0x{offset:X}")
         rounded = (round(value, 4) or 0.0 for value in placement)
         self.layers.append(FINGERPRINT.pack(surface, shape, *rounded, bgra, bool(mask)))
+        self.masks += int(masked or bool(mask))
+        self.logos += int(bool(shape & 0x8000))
         return end
 
 

@@ -108,6 +108,157 @@ const MaterialUI = (() => {
     return symbol;
   }
 
+  function authorIssues(diagnostics) {
+    if (!diagnostics) return [];
+    const issues = [];
+    if (diagnostics.name_missing) issues.push("作者显示名为空");
+    if (diagnostics.same === false) issues.push("header 与 C_livery 的作者身份字段不一致");
+    for (const [label, status] of [["header", diagnostics.header], ["C_livery", diagnostics.body]]) {
+      if (status === "missing") issues.push(label + " 身份字段为全零");
+      if (status === "unreadable") issues.push(label + " 身份字段无法读取");
+      if (status === "unexpected") issues.push(label + " 身份前缀异常，未验证账户");
+    }
+    return issues;
+  }
+
+  function metadataRows(card) {
+    const body = card.body || {};
+    const rows = [
+      ["描述", card.description === "" ? "无描述" : card.description ?? "无法读取"],
+      ["记录时间", card.game_time || card.game_date || "未知"],
+      ["两文件大小", card.pair_bytes == null ? "未知" : card.pair_bytes.toLocaleString() + " 字节"],
+    ];
+    if (card.position) {
+      const [row, column] = card.position;
+      rows.push(["游戏位置", "第 " + column + " 列" + (row === 1 ? "上排" : "下排")]);
+    }
+    rows.push(["header 纹饰数", card.header_layers], ["分面合计", body.stored_layers ?? "无法读取"],
+      ["已解析纹饰", body.tree_layers ?? "无法统计"]);
+    return rows.filter(([, value]) => value != null);
+  }
+
+  function metadataExtras(card) {
+    const body = card.body || {};
+    const section = element("div", null, "metadata-extras");
+    function group(title, rows, className = "") {
+      const block = element("details");
+      block.open = className === "section-counts";
+      const list = element("dl", null, className);
+      for (const [key, value] of rows) {
+        if (value != null) list.append(element("dt", key), element("dd", value));
+      }
+      if (!list.childElementCount) return;
+      block.append(element("summary", title), list);
+      section.append(block);
+    }
+    if (body.sections) {
+      const labels = ["前部", "后部", "车顶", "左侧", "右侧", "尾翼", "前风挡", "后风挡", "顶窗", "左窗", "右窗"];
+      group("各投影面纹饰数", body.sections.map((count, i) => [labels[i], count]), "section-counts");
+    }
+    group("纹饰与车漆", [["分组（不含面根）", body.groups], ["遮罩纹饰", body.masks], ["光栅图形", body.logos],
+      ["自定义车漆", body.custom_paint == null ? "未知" : body.custom_paint ? "已启用自定义色" : "未启用自定义色"],
+      ["材质记录", body.paint_records], ["面板数", body.panels]]);
+    group("格式与资源", [["资源 GUID（原始）", card.asset_id], ["类型编号", card.header_kind],
+      ["header 版本", card.header_version], ["正文版本", body.version], ["信息区版本", body.info_version],
+      ["来源状态原值", body.source_state], ["类别原值", body.category]]);
+    return section;
+  }
+
+  function metadataIssues(card) {
+    const issues = authorIssues(card.diagnostics);
+    const counts = [card.header_layers, card.body?.stored_layers, card.body?.tree_layers].filter(Number.isInteger);
+    if (new Set(counts).size > 1) issues.push("纹饰数量不一致，请核对各项计数。");
+    for (const error of [card.body?.section_error, card.body?.paint_error, card.body?.tree_error]) {
+      if (error) issues.push(error);
+    }
+    return issues;
+  }
+
+  function authorEditor(authors, current, onChange, allowManual = false) {
+    const editor = element("div", null, "author-editor");
+    const choices = element("fieldset", null, "author-scopes");
+    choices.append(element("legend", "修改范围"));
+    const modes = [["both", "显示名和身份"], ["name", "仅显示名"], ["identity", "仅身份"]];
+    const radios = new Map();
+    const nameField = element("div", null, "field border small");
+    const name = element("input");
+    name.setAttribute("aria-label", "新作者显示名");
+    name.placeholder = "新作者显示名";
+    name.value = current.name ?? "";
+    name.maxLength = 65536;
+    nameField.append(name);
+    const sources = element("div");
+    const manual = element("input");
+    const error = element("p", null, "field-error");
+    error.setAttribute("aria-live", "polite");
+    let selected = null;
+    function update() {
+      const scope = choices.querySelector(":checked").value;
+      nameField.hidden = scope !== "name";
+      sources.hidden = scope === "name";
+      error.textContent = "";
+      let request = null;
+      if (scope === "name") {
+        if (/[^\s\p{Cf}]/u.test(name.value)) request = {scope, name: name.value};
+      } else if (scope === "identity" && manual.value.trim()) {
+        const value = manual.value.trim();
+        if (/^[0-9a-f]{16}$/i.test(value)) request = {scope, manual_identity: value.toUpperCase()};
+        else error.textContent = "请输入恰好 16 位字符，仅限 0–9、A–F。";
+      } else if (selected) {
+        request = {scope, name: selected.name, identity: selected.identity};
+      }
+      manual.setAttribute("aria-invalid", String(Boolean(error.textContent)));
+      onChange(request);
+    }
+    for (const [value, text] of modes) {
+      const radio = element("input");
+      radio.type = "radio";
+      radio.name = "author-scope";
+      radio.value = value;
+      radio.checked = value === "both";
+      radios.set(value, radio);
+      const label = element("label");
+      label.append(radio, element("span", text));
+      choices.append(label);
+      radio.addEventListener("change", () => {
+        manual.value = "";
+        update();
+        if (value === "name") name.focus();
+      });
+    }
+    name.addEventListener("input", update);
+    if (authors.length) {
+      sources.append(element("h3", "选择存档作者", "author-options-title"), ...authorTable(authors, author => {
+        selected = author;
+        manual.value = "";
+        update();
+      }));
+    } else sources.append(element("p", "没有可选的存档作者。", "subtle"));
+    if (allowManual) {
+      const label = element("label", "手动输入身份字段");
+      manual.id = label.htmlFor = "manual-author-identity";
+      manual.autocomplete = "off";
+      manual.spellcheck = false;
+      const field = element("div", null, "field border small author-search-field");
+      field.append(manual);
+      const help = element("p", "输入 16 位十六进制字符后，仅同步两处身份，保留显示名。", "subtle");
+      help.id = "manual-author-identity-help";
+      error.id = "manual-author-identity-error";
+      manual.setAttribute("aria-describedby", help.id + " " + error.id);
+      manual.addEventListener("input", () => {
+        radios.get("identity").checked = true;
+        selected = null;
+        const checked = sources.querySelector(".author-table input:checked");
+        if (checked) checked.checked = false;
+        update();
+      });
+      sources.append(label, help, field, error);
+    }
+    editor.append(choices, nameField, sources);
+    update();
+    return editor;
+  }
+
   function authorTable(authors, selectAuthor) {
     const field = element("div", null, "field border small author-search-field");
     const search = element("input", null, "author-search");
@@ -296,6 +447,7 @@ const MaterialUI = (() => {
     return details;
   }
 
-  return {icon, withHelp, authorTable, errorDetails, errorSummary, errorTechnical, errorNotice, request, readJSON,
+  return {icon, withHelp, authorTable, authorEditor, authorIssues, metadataRows, metadataExtras, metadataIssues,
+    errorDetails, errorSummary, errorTechnical, errorNotice, request, readJSON,
     thumbnailFailure, refreshAppearance};
 })();

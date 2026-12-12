@@ -136,3 +136,33 @@ body dialog.ui-dialog:not([open]) { display: none; }
 body dialog.ui-dialog::backdrop { background: rgb(0 0 0 / .42); opacity: 1; visibility: visible; }
 
 .ui-dialog-actions { justify-content: end; margin-block-start: var(--ui-space-4); }
+
+.author-editor > [hidden] { display: none; }
+.author-editor .author-scopes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--ui-space-3);
+  min-inline-size: 0;
+  margin-block: var(--ui-space-3);
+  padding: 0;
+  border: 0;
+}
+.author-scopes legend { margin-block-end: var(--ui-space-2); font-weight: 600; }
+.author-scopes label { display: inline-flex; align-items: center; gap: var(--ui-space-1); cursor: pointer; }
+.author-editor .field-error { color: var(--error); }
+.metadata-extras details { border-top: 1px solid var(--outline-variant); padding-block: var(--ui-space-2); }
+.metadata-extras summary { cursor: pointer; font-weight: 600; }
+.metadata-extras dl, #tool-dialog .tool-metadata {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: var(--ui-space-2) var(--ui-space-4);
+  margin-block: var(--ui-space-3);
+  font-variant-numeric: tabular-nums;
+}
+.metadata-extras dd, #tool-dialog .tool-metadata dd { margin: 0; overflow-wrap: anywhere; }
+@media (min-width: 36rem) {
+  .metadata-extras details:first-child .section-counts { grid-template-columns: repeat(3, auto 1fr); }
+}
+@media (max-width: 32rem) {
+  #tool-dialog .tool-metadata { grid-template-columns: minmax(0, 1fr); }
+}

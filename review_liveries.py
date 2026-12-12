@@ -34,7 +34,8 @@ from import_liveries import (
 from livery_cache_lock import cache_guard
 from livery_console import logger
 from livery_metadata import (
-    AUTHOR_FILES, StagedAuthorEdits, author_key, parse_header, read_car_names, read_header, save_authors,
+    AUTHOR_FILES, StagedAuthorEdits, author_change, author_diagnostics, author_key, parse_header,
+    read_car_names, read_header, save_authors,
 )
 from livery_navigation import FOCUS_WAIT_SECONDS, game_running, send_game_keys
 from livery_paths import DEFAULT_BACKUP_ROOT, describe_save, validate_paths
@@ -103,6 +104,7 @@ class DecodedVinyl:
     error: str
     author_identity: str | None = None
     cacheable: bool = True
+    body: dict = field(default_factory=dict)
 
     @property
     def records(self) -> int:
@@ -112,6 +114,7 @@ class DecodedVinyl:
 def decode_vinyl(job: tuple[VinylKey, Path]) -> DecodedVinyl:
     (carid, digest), path = job
     identity = None
+    body = {}
     try:
         if check_path(path).st_size > MAX_LIVERY_BYTES:
             return DecodedVinyl(None, "C_livery 文件过大", cacheable=False)
@@ -123,9 +126,12 @@ def decode_vinyl(job: tuple[VinylKey, Path]) -> DecodedVinyl:
             raise OSError("读取期间 C_livery 已变化")
         payload = read_livery_payload(raw, carid)
         identity = payload.author_identity
-        return DecodedVinyl(payload.read_vinyls(), "", identity)
+        body = payload.metadata()
+        vinyls = payload.read_vinyls()
+        body.update(vinyls.statistics())
+        return DecodedVinyl(vinyls, "", identity, body=body)
     except ValueError as error:
-        return DecodedVinyl(None, str(error), identity)
+        return DecodedVinyl(None, str(error), identity, body=body)
     except OSError as error:
         return DecodedVinyl(None, str(error), cacheable=False)
 
@@ -196,6 +202,11 @@ def read_livery_files(directory: Path, target_name: str, image_route: str) -> di
             metadata["metadata_error"] = str(error)
 
     match = UNIT_PATTERN.fullmatch(target_name)
+    if all(part in digests for part in AUTHOR_FILES):
+        try:
+            metadata["pair_bytes"] = sum(check_path(directory / part).st_size for part in AUTHOR_FILES)
+        except (OSError, ValueError):
+            pass
     return {
         **metadata, "target_name": target_name,
         "timestamp": match[1].rsplit("_", 1)[-1],
@@ -221,6 +232,8 @@ def describe_liveries(locations: list[LiveryLocation], vinyl_cache: VinylCache) 
         part = decoded[key] if key is not None else DecodedVinyl(None, card["file_errors"]["C_livery"])
         card.update(
             body_author_identity=part.author_identity, vinyl_error=part.error,
+            body=part.body,
+            diagnostics=author_diagnostics(card["author"], card["header_author_identity"], part.author_identity),
             vinyl_layers=part.vinyls.total if part.vinyls is not None else None,
         )
         descriptions.append((card, part.vinyls))
@@ -259,6 +272,7 @@ class SaveComparisonIndex:
     occupied: dict[str, Path]
     error: str | None = None
     by_car: dict[str, list[tuple[dict, Vinyls | None]]] = field(default_factory=dict)
+    positions: dict[str, tuple[int, int]] = field(default_factory=dict)
 
 
 def removal_metadata(card: dict, expected: dict) -> dict:
@@ -651,7 +665,8 @@ class ReviewBatch:
     def index_comparison_save(self) -> SaveComparisonIndex:
         try:
             save_root = self.importer.active_save_root()
-            return SaveComparisonIndex({path.name.casefold(): path for path in save_root.iterdir()})
+            return SaveComparisonIndex({path.name.casefold(): path for path in save_root.iterdir()},
+                                       positions=read_game_layout(save_root)[1])
         except (OSError, ImportBlocked) as error:
             return SaveComparisonIndex({}, error=f"{self.importer.save_path}：{error}")
 
@@ -676,6 +691,8 @@ class ReviewBatch:
             for carid, description in zip(
                 location_carids, describe_liveries(save_locations, self.vinyl_cache), strict=True,
             ):
+                saved, _ = description
+                saved["position"] = index.positions.get(saved["target_name"])
                 index.by_car[carid].append(description)
         for item in active:
             target = item["target_name"].casefold()
@@ -1157,15 +1174,27 @@ class ReviewBatch:
         else:
             if item["card"]["body_author_identity"] is None:
                 raise ReviewConflict("无法读取 C_livery 的作者身份，可保留下载时的原始内容。")
+            if item["card"].get("header_kind") != 3:
+                raise ReviewConflict("仅支持修改普通车辆涂装。")
+            scope = choice.get("scope", "both")
             if "manual_identity" in choice:
+                if choice.get("scope", "identity") != "identity":
+                    raise ValueError("手动输入身份时只能修改身份字段。")
                 identity = choice["manual_identity"]
                 if not isinstance(identity, str) or not re.fullmatch(r"[0-9A-Fa-f]{16}", identity):
                     raise ValueError("身份字段须为 16 位十六进制值。")
                 selected = {"name": item["card"]["author"], "identity": identity.upper()}
             else:
-                selected = {"name": choice.get("author_name"), "identity": choice.get("author_identity")}
-                if not any(all(author[key] == value for key, value in selected.items()) for author in authors):
-                    raise ReviewConflict("所选作者身份已不在存档列表中，请刷新后重新选择。")
+                selection = {"scope": scope, "name": choice.get("author_name")}
+                if "author_identity" in choice:
+                    selection["identity"] = choice["author_identity"]
+                card = item["card"]
+                before = {"name": card["author"], "identity": card["header_author_identity"],
+                          "body_identity": card["body_author_identity"]}
+                try:
+                    selected = author_change(before, selection, authors)
+                except ValueError as error:
+                    raise ReviewConflict(str(error)) from error
 
         self.author_edits.change(item, expected, selected)
 

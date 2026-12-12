@@ -14,7 +14,9 @@ from unittest.mock import patch
 
 from dedupe_liveries import deduplicate_batch
 from livery_cache_lock import cache_guard
-from livery_metadata import CAR_NAMES_URL, MAX_HEADER, checked_header, read_car_names, replace_bytes, with_author
+from livery_metadata import (
+    CAR_NAMES_URL, MAX_HEADER, author_diagnostics, checked_header, read_car_names, replace_bytes, with_author,
+)
 from livery_vinyls import compare_vinyls, read_livery_payload, read_vinyls, verify_livery_author
 from review_liveries import ReviewBatch, ReviewConflict, decode_vinyl, group_batch_candidates
 from test_dedupe_liveries import write_livery
@@ -57,6 +59,53 @@ def make_livery(surfaces, *, state=0, identity=bytes(8), artwork_tag=b"gyvl"):
     raw = bytes(prefix) + artwork + b"yrvl" + bytes(48)
     compressed = zlib.compress(raw)
     return struct.pack("<II", len(compressed), len(raw)) + compressed
+
+
+class MetadataTests(unittest.TestCase):
+    def test_v7_dynamic_fields_and_read_only_kinds(self):
+        raw = bytearray(make_header("车🚗", "原名", date_words=(2026, 12, 99, 8, 9, 10, 11, 12)))
+        header = checked_header(raw)
+        self.assertEqual(header.description, "说明")
+        self.assertEqual(header.card_fields()["game_time"], "2026-12-08 09:10:11.012")
+        struct.pack_into("<I", raw, header.author_end + 37, 123)
+        for kind in (4, 5):
+            struct.pack_into("<I", raw, header.author_offset - 4, kind)
+            parsed = checked_header(raw)
+            self.assertEqual((parsed.kind, parsed.carid, parsed.declared_layers), (kind, 42, 123))
+            self.assertEqual(parsed.asset_id, bytes(range(16)).hex().upper())
+            with self.assertRaisesRegex(ValueError, "仅支持读取"):
+                with_author(raw, parsed.identity())
+
+    def test_missing_unreadable_and_unexpected_are_distinct(self):
+        missing = author_diagnostics(" ", None, "0" * 16)
+        self.assertEqual(missing, {"name_missing": True, "header": "unreadable", "body": "missing", "same": None})
+        self.assertEqual(author_diagnostics("A", "F" * 16, "F" * 16)["header"], "unexpected")
+        two = author_diagnostics("A", "0100000000000900", "0200000000000900")
+        self.assertEqual((two["header"], two["body"], two["same"]), ("matched", "matched", False))
+
+    def test_section_counts_contributors_and_paint_are_bounded(self):
+        logo = vinyl_record(0x8001)[:-1] + b"\x01"
+        group = vinyl_group([vinyl_group([logo])], group_bitmap=b"\x01")
+        data = bytearray(read_livery_payload(make_livery([group]), 42).data)
+        struct.pack_into("<I", data, 30, 19)
+        struct.pack_into("<I", data, len(data) - 48, 1)
+        struct.pack_into("<I", data, len(data) - 4, 1)
+        data.extend(b"yrvl" + bytes(8) + struct.pack("<BBH6x", 0, 2, 1))
+        data.extend(bytes(14) + b"\x01" + bytes(12) + struct.pack("<I", 1) + bytes(8) + b"yrvl" + bytes(4))
+
+        def parse(payload):
+            compressed = zlib.compress(payload)
+            return read_livery_payload(struct.pack("<II", len(compressed), len(payload)) + compressed, 42)
+
+        body = parse(data)
+        meta = body.metadata()
+        self.assertEqual(meta["sections"], [1] + [0] * 10)
+        self.assertEqual((meta["contributors"], meta["paint_records"], meta["panels"]), (1, 1, 1))
+        self.assertTrue(meta["custom_paint"])
+        self.assertEqual(body.read_vinyls().statistics(), {"tree_layers": 1, "groups": 1, "masks": 1, "logos": 1})
+        self.assertNotIn("custom_paint", parse(data[:-9]).metadata())
+        struct.pack_into("<I", data, 47, 0xffffffff)
+        self.assertNotIn("sections", parse(data).metadata())
 
 
 class CarNameTests(unittest.TestCase):
@@ -434,6 +483,33 @@ class ReviewTests(unittest.TestCase):
         self.assertEqual(removed["card"]["author"], "另一位")
         self.assertEqual(removed["card"]["body_author_identity"], choice["author_identity"])
         self.assertEqual((review.batch / edited["author_edit"]["backup"]).read_bytes(), self.first["header"])
+
+    def test_staged_single_field_edits_preserve_conflict_and_compose(self):
+        files = {**self.first, "C_livery": make_livery([], identity=b"original")}
+        self.add_download("01.zip", self.first_target, files)
+        review = self.review_batch()
+        review.update({"action": "complete_batch"})
+        item, = review.update({"action": "open_metadata"})["pending_import"]
+        stage = review.batch / item["staged_path"]
+
+        def edit(current, **selection):
+            return review.update({"action": "edit_author", "candidate_id": current["id"], "confirmed": True,
+                                  "header_sha256": current["sha256"]["header"],
+                                  "body_sha256": current["sha256"]["C_livery"], **selection})["pending_import"][0]
+
+        for invalid in ("  ", "a\0b", None):
+            with self.assertRaises(ReviewConflict):
+                edit(item, scope="name", author_name=invalid)
+        renamed = edit(item, scope="name", author_name="新名字🚗")
+        self.assertEqual((stage / "C_livery").read_bytes(), files["C_livery"])
+        self.assertEqual(renamed["author_edit"]["after"]["body_identity"], b"original".hex().upper())
+        synced = edit(renamed, scope="identity", manual_identity="0100000000000900")
+        self.assertEqual(synced["author_edit"]["after"]["name"], "新名字🚗")
+        renamed_again = edit(synced, scope="name", author_name="二次修改")
+        self.assertEqual(renamed_again["sha256"]["C_livery"], synced["sha256"]["C_livery"])
+        edit(renamed_again, action="restore_author")
+        for name, expected in files.items():
+            self.assertEqual((stage / name).read_bytes(), expected)
 
     def test_manual_identity_preserves_name_and_restores_without_saved_authors(self):
         files = {**self.first, "C_livery": make_livery([], identity=b"original")}

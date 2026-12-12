@@ -396,6 +396,13 @@ li { overflow-wrap: anywhere; }
 }
 .tool-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .65rem; }
 .tool-compare section { margin: 0; }
+#tool-dialog .author-values dl {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--ui-space-2) var(--ui-space-3);
+  margin: 0;
+}
+#tool-dialog .author-values dd { margin: 0; overflow-wrap: anywhere; }
 .tool-compare h3, #cache-groups h3 { margin-top: .3rem; }
 .tool-file-list.cache-results-list {
   list-style: none;

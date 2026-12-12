@@ -187,6 +187,61 @@ class SaveToolsTests(unittest.TestCase):
         self.assertEqual((extra / "metadata").read_bytes(), b"untouched")
         self.assertFalse(self.cleanup().list()["backup"]["items"])
 
+    def test_list_skips_tree_and_detail_cache_is_content_bound(self):
+        path = self.save / FIRST / "C_livery"
+        path.write_bytes(make_livery([vinyl_group([vinyl_record(0x8123)])]))
+        tool = self.author()
+        with patch("livery_vinyls.ArtworkReader.read", side_effect=AssertionError("unexpected tree walk")):
+            key = self.key(tool)
+        self.assertEqual(tool.detail(key)["body"]["logos"], 1)
+        with patch("livery_vinyls.ArtworkReader.read", side_effect=AssertionError("cache miss")):
+            self.assertEqual(self.author().detail(key)["body"]["logos"], 1)
+        path.write_bytes(make_livery([vinyl_group([vinyl_record(101)])]))
+        self.assertEqual(tool.detail(key)["body"]["logos"], 0)
+
+    def test_explicit_edit_scopes_and_undo_on_conflicting_pair(self):
+        tool = self.author()
+        session = self.open_session(tool)
+        target = self.save / FIRST
+        initial = snapshot(target)[0]
+        original_body = (target / "C_livery").read_bytes()
+        rename = {"scope": "name", "name": "测试🚗"}
+        sync = {"scope": "identity", **PLAYER_B}
+        for invalid in ({"scope": "name", "name": " "}, {"scope": "name", **PLAYER_C},
+                        {"scope": "identity", "identity": PLAYER_B["identity"]}, {"scope": "unknown", **PLAYER_C}):
+            with self.assertRaises(ImportBlocked):
+                tool.preview(self.key(tool), "change", invalid, session=session)
+        plan = tool.preview(self.key(tool), "change", rename, session=session)
+        self.assertEqual(plan["after"], {**plan["before"], "name": rename["name"]})
+        self.commit(tool, plan, rename, session=session)
+        self.assertEqual((target / "C_livery").read_bytes(), original_body)
+        detail = tool.detail(self.key(tool))
+        self.assertFalse(detail["diagnostics"]["same"])
+        self.assertEqual(detail["body"]["tree_layers"], 0)
+        self.assertEqual(detail["pair_bytes"], sum((target / f).stat().st_size for f in ("C_livery", "header")))
+        plan = tool.preview(self.key(tool), "change", sync, session=session)
+        self.assertEqual(plan["after"]["name"], rename["name"])
+        self.commit(tool, plan, sync, session=session)
+        updated = tool.detail(self.key(tool))
+        self.assertEqual(updated["identity"], PLAYER_B["identity"])
+        self.assertEqual(updated["body_identity"], PLAYER_B["identity"])
+        for _ in range(2):
+            self.commit(tool, tool.preview(self.key(tool), "undo", None))
+        self.assertEqual(snapshot(target)[0], initial)
+
+    def test_name_write_failure_aborts_without_changing_original(self):
+        tool = self.author()
+        session = self.open_session(tool)
+        request = {"scope": "name", "name": "新名称"}
+        plan = tool.preview(self.key(tool), "change", request, session=session)
+        initial = snapshot(self.save / FIRST)[0]
+        with patch("save_author_tools.replace_bytes", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                self.commit(tool, plan, request, session=session)
+        self.assertEqual(snapshot(self.save / FIRST)[0], initial)
+        self.assertIsNone(tool.list()["recovery"])
+        self.assertFalse(tool.detail(self.key(tool))["undoable"])
+
     def test_backup_failure_preview_expiry_and_interruption(self):
         tool = self.author()
         before, _ = snapshot(self.save / FIRST)

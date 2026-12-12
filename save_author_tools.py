@@ -5,16 +5,20 @@ import json
 import re
 import shutil
 import uuid
+from collections import OrderedDict
 from pathlib import Path
+from threading import Lock
 
 from dedupe_liveries import write_report
 from import_liveries import SaveAccount, entry_id, rename_new, snapshot, utc_now
 from livery_cache_lock import cache_guard
 from livery_metadata import (
-    author_digests, author_key, parse_header, read_bounded, read_car_names, read_header, replace_bytes, save_authors,
+    author_change, author_diagnostics, author_digests, author_key, parse_header, read_bounded, read_car_names,
+    read_header, replace_bytes, save_authors,
     verify_author_change, with_author,
 )
 from livery_paths import ImportBlocked, SaveLocation, check_path
+from livery_positions import read_game_layout
 from livery_vinyls import MAX_LIVERY_BYTES, read_livery_payload, verify_livery_author, with_livery_author
 from restore_liveries import directory_id, token_for
 from unpack_liveries import UNIT_PATTERN
@@ -22,6 +26,33 @@ from unpack_liveries import UNIT_PATTERN
 
 AUTHOR_OPERATION = re.compile(r"author-[0-9a-f]{32}")
 MAX_THUMBNAIL = 16 * 1024 * 1024
+
+# Tools are recreated per HTTP request. Keep only small summaries, never raw saves or trees.
+_summaries: OrderedDict[tuple[int, bytes], tuple[str, dict]] = OrderedDict()
+_summary_lock = Lock()
+
+
+def body_summary(raw: bytes, carid: int, *, detailed: bool) -> tuple[bytes, str, dict]:
+    digest = hashlib.sha256(raw).digest()
+    key = (carid, digest)
+    with _summary_lock:
+        cached = _summaries.get(key)
+        if cached and (not detailed or "tree_layers" in cached[1] or "tree_error" in cached[1]):
+            _summaries.move_to_end(key)
+            return digest, *cached
+    payload = read_livery_payload(raw, carid)
+    summary = payload.metadata()
+    if detailed:
+        try:
+            summary.update(payload.read_vinyls().statistics())
+        except ValueError as error:
+            summary["tree_error"] = str(error)
+    with _summary_lock:
+        if detailed or key not in _summaries:
+            _summaries[key] = payload.author_identity, summary
+        if len(_summaries) > 2048:
+            _summaries.popitem(last=False)
+        return digest, *_summaries[key]
 
 
 def read_json_record(path: Path, default):
@@ -125,6 +156,7 @@ class SaveAuthorTool:
         except (OSError, ValueError) as failure:
             names, car_error = {}, f"车型表读取失败。{failure}"
         rows = []
+        matching_bodies = {}
         for target in sorted(self.root.iterdir()):
             match = UNIT_PATTERN.fullmatch(target.name)
             if not match:
@@ -138,8 +170,11 @@ class SaveAuthorTool:
             except (OSError, ValueError) as failure:
                 issues.append(f"无法读取涂装目录（{failure}）")
             else:
-                fields = self.read_fields(target, carid)[1]
-                row.update(name=fields["name"], author=fields["author"])
+                _, fields = self.read_fields(target, carid)
+                if "body" in fields:
+                    matching_bodies.setdefault(fields["body_sha256"], []).append(row)
+                row.update(name=fields["name"], author=fields["author"], diagnostics=fields["diagnostics"],
+                           game_date=fields.get("game_date"), layers=fields.get("body", {}).get("stored_layers"))
                 if fields["author"] is not None and author_key(fields["author"]) is None:
                     row["author"] = ""
                     issues.append("作者显示名为空")
@@ -150,20 +185,24 @@ class SaveAuthorTool:
                     if name in fields["errors"]:
                         issues.append(f"{name} 读取异常（{fields['errors'][name]}）")
             rows.append(row)
+        for matches in matching_bodies.values():
+            for row in matches:
+                row["other_identical_bodies"] = len(matches) - 1
         if self.root_id() != root_id:
             raise ImportBlocked("当前存档已变化，请重新读取涂装。")
         return {"save_root": str(self.root), "version": token_for(str(self.root), root_id),
                 "account": str(self.location.account), "rows": rows,
                 "recovery": recovery, "error": error, "car_error": car_error}
 
-    def read_fields(self, target: Path, carid: int) -> tuple[dict, dict]:
+    def read_fields(self, target: Path, carid: int, *, detailed: bool = False) -> tuple[dict, dict]:
         raw, fields = {}, {"name": None, "author": None, "identity": None, "body_identity": None,
                            "asset_id": None, "errors": {}}
         try:
             raw["header"] = read_header(target / "header")
             header = parse_header(raw["header"])
-            fields.update(name=header.name, author=header.author, identity=header.author_identity,
-                          asset_id=header.asset_id)
+            fields.update(header.card_fields(), identity=header.author_identity)
+            if header.kind != 3:
+                fields["errors"]["header"] = "仅支持修改普通车辆涂装。"
             if header.error:
                 if header.author is None:
                     fields["errors"]["author"] = header.error
@@ -174,9 +213,13 @@ class SaveAuthorTool:
             fields["errors"]["header"] = str(failure)
         try:
             raw["C_livery"] = read_bounded(target / "C_livery", MAX_LIVERY_BYTES)
-            fields["body_identity"] = read_livery_payload(raw["C_livery"], carid).author_identity
+            digest, fields["body_identity"], fields["body"] = body_summary(raw["C_livery"], carid, detailed=detailed)
+            fields["body_sha256"] = digest.hex()
         except (OSError, ValueError) as failure:
             fields["errors"]["C_livery"] = str(failure)
+        fields["diagnostics"] = author_diagnostics(fields["author"], fields["identity"], fields["body_identity"])
+        if len(raw) == 2:
+            fields["pair_bytes"] = sum(map(len, raw.values()))
         return raw, fields
 
     @staticmethod
@@ -185,7 +228,8 @@ class SaveAuthorTool:
 
     def detail(self, key: str) -> dict:
         target, carid = self.target(key)
-        _, fields = self.read_fields(target, carid)
+        _, fields = self.read_fields(target, carid, detailed=True)
+        fields["position"] = read_game_layout(self.root)[1].get(target.name)
         self.target(key)
         head = self.history(self.account())["heads"].get(str(target))
         fields.update(editable=not fields["errors"], undoable=bool(head),
@@ -253,11 +297,11 @@ class SaveAuthorTool:
                 )
             after, previous = event["before"], event["previous"]
         elif action == "change":
-            if (not isinstance(author, dict) or set(author) != {"name", "identity"}
-                    or author not in [{"name": entry["name"], "identity": entry["identity"]}
-                                      for entry in self.authors()["authors"]]):
-                raise ImportBlocked("所选作者身份已无法从当前存档核实，请重新选择。")
-            after = {**author, "body_identity": author["identity"]}
+            try:
+                name_only = isinstance(author, dict) and author.get("scope") == "name"
+                after = author_change(before, author, [] if name_only else self.authors()["authors"])
+            except ValueError as error:
+                raise ImportBlocked(str(error)) from error
             previous = (head["event"] if same_target and history["events"][head["event"]]["after"] == before
                         else None)
         else:
@@ -282,6 +326,8 @@ class SaveAuthorTool:
             "backup_manifest": str(backup_manifest) if backup_manifest else None,
             "save_is_copy": self.location.is_copy,
         }
+        if action == "change":
+            plan["scope"] = author.get("scope", "both")
         plan["token"] = token_for(plan)
         return plan, current, expected, prepared
 
