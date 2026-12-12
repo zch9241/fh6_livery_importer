@@ -1,31 +1,6 @@
 "use strict";
 
 const MaterialUI = (() => {
-  const local = document.getElementById("beer-styles");
-
-  function upgradeStyles() {
-    const online = document.createElement("link");
-    online.rel = "stylesheet";
-    online.media = "not all";
-    online.href = "https://cdn.jsdelivr.net/npm/beercss@5.0.3/dist/cdn/beer.min.css";
-    online.integrity = "sha384-EqZ6IXmk+4jeYN6dm7SEK3B8T8AMiHLEujTTup/LU1rSEjt1Ce8Vz8uI6NQ8czHg";
-    online.crossOrigin = "anonymous";
-    const timeout = setTimeout(() => online.remove(), 2500);
-    online.addEventListener("error", () => {
-      clearTimeout(timeout);
-      online.remove();
-    }, {once: true});
-    online.addEventListener("load", () => {
-      if (!online.isConnected) return;
-      clearTimeout(timeout);
-      online.media = "all";
-      local.remove();
-    }, {once: true});
-    local.after(online);
-  }
-
-  if (local && navigator.onLine) window.addEventListener("load", upgradeStyles, {once: true});
-
   let appearanceRequest = 0;
   async function refreshAppearance() {
     const current = ++appearanceRequest;
@@ -127,6 +102,12 @@ const MaterialUI = (() => {
     return result;
   }
 
+  function icon(name) {
+    const symbol = element("span", name, "ui-icon");
+    symbol.setAttribute("aria-hidden", "true");
+    return symbol;
+  }
+
   function authorTable(authors, selectAuthor) {
     const field = element("div", null, "field border small author-search-field");
     const search = element("input", null, "author-search");
@@ -192,11 +173,76 @@ const MaterialUI = (() => {
     return details;
   }
 
+  const errorSummaries = [
+    [/^请先关闭 FH6，再新建审核批次或写入存档。$/, "FH6 正在运行。请关闭游戏后重试。"],
+    [/^存档正在同步，请等待同步目录消失后重试：/, "存档正在同步。请等待同步完成后重试。"],
+    [/^未发现有效存档[，。]/, "未找到有效存档。请选择 ContainersRoot 存档目录。"],
+    [/^发现多个存档，请用 --save-root 选择：/, "发现多个存档。请选择要使用的存档目录。"],
+    [/^请选择 ContainersRoot 存档目录：/, "请选择名为 ContainersRoot 的存档目录。"],
+    [/^当前存档版本已切换或暂不可读取，请检查 /, "当前存档版本可能已切换或暂时无法读取。请核对存档目录并刷新。"],
+    [/^下载目录不存在：/, "下载目录不存在。请选择一个现有目录。"],
+    [/^(暂存位置|备份位置|输出路径)必须是目录：/, "请选择一个目录作为输出位置。"],
+    [/^设置中的路径无效：/, "请为设置填写完整的绝对路径，或使用浏览选择。"],
+    [/^已采用默认设置，原设置文件已保留：/, "设置文件无法读取，已采用默认设置，原文件已保留。"],
+    [/^(下载目录|暂存位置|备份目录|存档范围|账号状态目录)与(下载目录|暂存位置|备份目录|存档范围|账号状态目录)必须是独立目录：/,
+      "请选择互不重叠的目录。涉及的路径见技术详情。"],
+  ];
+  const directErrors = new Set([
+    "请输入完整路径，或使用浏览选择。",
+    "请选择有效的存档目录。",
+    "请选择账号的 current/ContainersRoot，或显式选择使用存档副本。",
+    "批次绑定的存档版本已变化。请从下载原件新建批次。",
+    "所确认的路径或存档版本已变化，请返回重新核对。",
+    "当前存档版本已切换，请以当前存档重新查重和审核后再写入。",
+    "当前存档版本已切换，请重新核对存档位置。",
+    "当前存档版本已变化，请重新读取并备份存档。",
+    "当前存档已变化，请重新读取并备份存档。",
+    "存档或版本已变化，请重新进入工具并备份当前存档。",
+    "涂装目录或存档版本已变化，请刷新列表。",
+    "此定位页面已过期，请重新选择存档。",
+    "存档已变化，请刷新位置后重新操作。",
+    "涂装在确认后发生变化，请重新预览。",
+    "设置已在另一个页面中修改，请重新加载后再保存。",
+    "请输入完整的 HTTP 或 HTTPS 车型表地址。",
+    "已有后台任务，请等待当前任务完成。",
+    "找不到本批关联的全量备份。",
+    "存档还有未完成的恢复。",
+    "存档还有未完成的恢复，请先继续或撤回恢复。",
+    "存档还有未完成的作者修改，请打开「修改存档涂装作者」继续处理。",
+  ]);
+
+  function errorSummary(error) {
+    if (error?.kind === "connection") return "无法连接本机导入器。请确认启动窗口仍在运行。";
+    if (error?.kind === "response") return "无法读取导入器的响应。请确认启动窗口仍在运行。";
+    const source = error?.message || String(error);
+    if (directErrors.has(source)) return source;
+    return errorSummaries.find(([pattern]) => pattern.test(source))?.[1] || "";
+  }
+
+  function errorTechnical(error) {
+    const details = [error?.message || String(error)];
+    if (error?.status) details.push(`HTTP ${error.status}`);
+    if (error?.field) details.push(`字段 ${error.field}`);
+    if (error?.cause) details.push(String(error.cause));
+    return errorDetails("技术详情", details.join("\n"));
+  }
+
+  function errorNotice(title, error, guidance) {
+    const feedback = element("div", null, "ui-error-feedback");
+    const reason = errorSummary(error);
+    feedback.append(element("strong", title), element("p", reason || guidance || "请查看技术详情。"));
+    if (reason && guidance) feedback.append(element("p", guidance));
+    feedback.append(errorTechnical(error));
+    return feedback;
+  }
+
   async function request(url, options) {
     try {
       return await fetch(url, options);
     } catch (cause) {
-      throw new TypeError("浏览器未能连接本机导入器。请确认启动窗口仍在运行。\n" + cause.message);
+      const error = new Error("浏览器未能连接本机导入器。", {cause});
+      error.kind = "connection";
+      throw error;
     }
   }
 
@@ -204,12 +250,17 @@ const MaterialUI = (() => {
     let data;
     try {
       data = await response.json();
-    } catch {
-      throw new Error(`本机服务返回的内容无法解析为 JSON（HTTP ${response.status}）。请刷新页面；若会话已结束，请从首页重新打开批次。`);
+    } catch (cause) {
+      const error = new Error("无法读取本机服务响应。", {cause});
+      error.kind = "response";
+      error.status = response.status;
+      throw error;
     }
     if (!response.ok || !data || typeof data !== "object" || Array.isArray(data)) {
       const reason = response.ok ? "响应中缺少预期的数据对象。" : "服务拒绝了请求，未提供进一步说明。";
       const error = new Error(data?.error || `本机服务返回 HTTP ${response.status}。\n${reason}`);
+      error.kind = !response.ok && typeof data?.error === "string" ? "server" : "response";
+      error.status = response.status;
       error.field = data?.field;
       throw error;
     }
@@ -238,12 +289,13 @@ const MaterialUI = (() => {
           }
         }
       } catch (error) {
-        reason = error.message;
+        reason = [error.message, error.status && `HTTP ${error.status}`, error.cause].filter(Boolean).join("\n");
       }
       details.lastElementChild.textContent = name + "\n" + reason;
     });
     return details;
   }
 
-  return {withHelp, authorTable, errorDetails, request, readJSON, thumbnailFailure, refreshAppearance};
+  return {icon, withHelp, authorTable, errorDetails, errorSummary, errorTechnical, errorNotice, request, readJSON,
+    thumbnailFailure, refreshAppearance};
 })();

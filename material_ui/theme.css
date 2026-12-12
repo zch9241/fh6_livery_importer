@@ -5,26 +5,32 @@
 body {
   color-scheme: inherit;
   --font: "Segoe UI", "Microsoft YaHei UI", "Microsoft YaHei", system-ui, sans-serif;
-  --primary: light-dark(#4e509e, #c3c3ff);
-  --on-primary: light-dark(#fff, #262865);
-  --primary-container: light-dark(#e2e1ff, #3b3d82);
-  --on-primary-container: light-dark(#191955, #e2e1ff);
-  --secondary-container: light-dark(#e6e4f4, #424257);
-  --on-secondary-container: light-dark(#262539, #e6e4f4);
-  --surface: light-dark(#fbf9ff, #13131b);
-  --surface-container-low: light-dark(#f5f3fc, #1b1b24);
-  --surface-container: light-dark(#efedf7, #202029);
-  --surface-container-high: light-dark(#e9e7f2, #2b2b35);
-  --surface-container-highest: light-dark(#e3e1ec, #363640);
-  --on-surface: light-dark(#1b1b25, #e6e4ef);
-  --on-surface-variant: light-dark(#484857, #c9c6d7);
-  --outline: light-dark(#79798b, #9392a4);
-  --outline-variant: light-dark(#cac7d8, #484858);
+  --primary: light-dark(#315c9e, #a9c7ff);
+  --on-primary: light-dark(#fff, #142c50);
+  --primary-container: light-dark(#d9e6ff, #293b56);
+  --on-primary-container: light-dark(#142c50, #d9e6ff);
+  --secondary-container: light-dark(#e3e9f4, #303d52);
+  --on-secondary-container: light-dark(#25344c, #dce6fa);
+  --surface: light-dark(#f7f8fa, #14161b);
+  --surface-container-low: light-dark(#f0f2f6, #191c22);
+  --surface-container: light-dark(#fff, #20242c);
+  --surface-container-high: light-dark(#e7ebf1, #2b303a);
+  --surface-container-highest: light-dark(#e1e6ee, #363c47);
+  --on-surface: light-dark(#20242c, #e8eaf0);
+  --on-surface-variant: light-dark(#555f70, #a4abb8);
+  --outline: light-dark(#687487, #828b9b);
+  --outline-variant: light-dark(#d5dae3, #363c47);
+  --success: light-dark(#24663d, #81c99a);
+  --success-container: light-dark(#dcefe2, #203a2a);
+  --on-success-container: light-dark(#1f5233, #b0dfbf);
+  --warning: light-dark(#785411, #e9bf78);
+  --warning-container: light-dark(#faedcf, #463518);
+  --on-warning-container: light-dark(#624407, #f5d599);
   --error: light-dark(#9c2e27, #ffb4ab);
   --error-container: light-dark(#ffdad5, #601e18);
   --on-error-container: light-dark(#410c07, #ffdad5);
-  --inverse-surface: light-dark(#30303b, #e6e4ef);
-  --inverse-on-surface: light-dark(#f4f0ff, #30303b);
+  --inverse-surface: light-dark(#2b303a, #e8eaf0);
+  --inverse-on-surface: light-dark(#f7f8fa, #20242c);
   --paper: var(--surface-container-low);
   --line: var(--outline-variant);
   --muted: var(--on-surface-variant);
@@ -39,17 +45,20 @@ body {
 body:has(> main) { display: block; }
 
 body[data-accent] {
-  --primary: light-dark(oklch(from var(--theme-seed) min(l, .47) c h), oklch(from var(--theme-seed) max(l, .80) c h));
+  --primary: light-dark(
+    oklch(from var(--theme-seed) min(l, .45) min(c, .16) h),
+    oklch(from var(--theme-seed) max(l, .82) min(c, .16) h)
+  );
   --on-primary: light-dark(white, #151515);
   --primary-container: light-dark(color-mix(in srgb, var(--primary) 18%, white), color-mix(in srgb, var(--primary) 30%, black));
   --on-primary-container: light-dark(color-mix(in srgb, var(--primary) 60%, black), white);
   --secondary-container: var(--primary-container);
   --on-secondary-container: var(--on-primary-container);
-  --surface: light-dark(color-mix(in srgb, var(--theme-seed) 2%, #fcfcfc), color-mix(in srgb, var(--theme-seed) 4%, #121212));
-  --surface-container-low: color-mix(in srgb, var(--surface) 97%, var(--primary));
-  --surface-container: color-mix(in srgb, var(--surface) 94%, var(--primary));
-  --surface-container-high: color-mix(in srgb, var(--surface) 90%, var(--primary));
-  --surface-container-highest: color-mix(in srgb, var(--surface) 86%, var(--primary));
+  --surface: color-mix(in srgb, light-dark(#f7f8fa, #14161b) 97%, var(--theme-seed));
+  --surface-container-low: color-mix(in srgb, light-dark(#f0f2f6, #191c22) 96%, var(--theme-seed));
+  --surface-container: color-mix(in srgb, light-dark(#fff, #20242c) 98%, var(--theme-seed));
+  --surface-container-high: color-mix(in srgb, light-dark(#e7ebf1, #2b303a) 95%, var(--theme-seed));
+  --surface-container-highest: color-mix(in srgb, light-dark(#e1e6ee, #363c47) 94%, var(--theme-seed));
 }
 
 [hidden] { display: none !important; }
@@ -64,7 +73,7 @@ body :is(button, .button) {
   text-align: center;
 }
 
-body :is(button, .button):not(.primary, .tonal):not([aria-pressed="true"], [aria-current="true"]) {
+body :is(button, .button):not(.primary, .tonal, .text-danger):not([aria-pressed="true"], [aria-current="true"]) {
   background-color: transparent;
   color: var(--primary);
 }
@@ -75,7 +84,10 @@ body :is(button, .button):is([aria-pressed="true"], [aria-current="true"]) {
   color: var(--on-secondary-container);
 }
 
-body :is(button, .button).text-danger { color: var(--error); }
+body :is(button, .button).text-danger {
+  color: var(--error);
+  background-color: transparent;
+}
 body button:disabled { cursor: default; opacity: .55; }
 body :is(code, pre, kbd, samp) { font-family: inherit; }
 body :is(button, a, input, select, summary):focus-visible {
@@ -86,7 +98,7 @@ body :is(button, a, input, select, summary):focus-visible {
 body .field.border {
   min-inline-size: 0;
   margin: 0;
-  border-radius: .65rem;
+  border-radius: var(--ui-radius-field);
 }
 
 body .field.border > :is(input, select) {
@@ -116,7 +128,7 @@ body .field.border > :is(input, select):not(:focus) { border-width: 1px; padding
     max-inline-size: calc(100dvw - 1.5rem);
     margin-block: .25rem;
     border: 1px solid var(--line);
-    border-radius: .65rem;
+    border-radius: var(--ui-radius-field);
     background: var(--surface);
     color: var(--on-surface);
   }

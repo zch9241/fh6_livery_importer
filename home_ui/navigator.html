@@ -4,104 +4,174 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FH6 涂装定位器</title>
+  <link rel="stylesheet" href="material/beer-5.0.3.min.css">
+  <link rel="stylesheet" href="material/tokens.css">
+  <link rel="stylesheet" href="material/theme.css">
+  <link rel="stylesheet" href="material/components.css">
+  <link rel="stylesheet" href="material/layout.css">
   <link rel="stylesheet" href="navigator.css">
   <script src="material/ui.js" defer></script>
   <script src="navigator.js" defer></script>
 </head>
-<body>
-<header>
-  <div class="shell">
-    <div class="horizontal">
-      <a class="brand" href="./"><span class="mark"><i class="ic">layers</i></span>FH6 涂装工具</a>
-      <nav class="crumb" aria-label="面包屑"><a href="./">主页</a><span>›</span>工具<span>›</span>涂装定位器</nav>
-    </div>
-    <span class="chip">邻近预览</span>
+<body class="navigator-shell">
+<header class="ui-topbar">
+  <div class="ui-brand">
+    <span class="ui-icon" aria-hidden="true">directions_car</span>
+    <span>FH6 涂装导入器</span>
   </div>
+  <a class="button ui-action" href="./">返回首页</a>
 </header>
-<main class="shell">
+<main class="navigator-content">
   <div class="intro">
-    <h1>涂装定位器</h1><p class="hint">查找目标涂装，在游戏「我的设计」中对照位置。</p>
+    <h1 class="ui-page-title">涂装定位器</h1>
+    <p class="hint">查找涂装在游戏「我的设计」中的位置。</p>
   </div>
-  <section class="status" id="status" aria-label="存档写入状态">
-    <div class="horizontal"><i class="ic" id="status-icon">info</i><strong id="status-title">正在读取存档</strong><small id="reason"></small></div>
-    <button class="link" id="conditions">查看条件</button>
+  <section class="navigator-status ui-notice" id="status" aria-label="存档写入状态">
+    <div class="status-copy">
+      <span class="ui-icon" id="status-icon" aria-hidden="true">info</span>
+      <strong id="status-title">正在读取存档…</strong>
+      <span id="reason"></span>
+    </div>
+    <button class="ui-action compact" id="conditions" type="button" aria-haspopup="dialog">查看写入条件</button>
   </section>
   <details class="sources" id="sources">
-    <summary>存档来源 · <span id="source">自动发现</span></summary>
+    <summary>存档来源 <span id="source" class="ui-badge">自动发现</span></summary>
     <p class="hint" id="save-path"></p>
-    <div class="buttons">
-      <button class="control" id="auto">自动发现</button><button class="control" id="game">选择游戏存档</button>
-      <button class="control" id="copy">选择存档副本</button><button class="control" id="refresh">刷新位置</button>
+    <div class="ui-action-row">
+      <button class="border ui-action compact" id="auto">自动发现</button>
+      <button class="border ui-action compact" id="game">选择游戏存档</button>
+      <button class="border ui-action compact" id="copy">选择存档副本</button>
+      <button class="border ui-action compact" id="refresh">刷新位置</button>
     </div>
   </details>
-  <p id="notice" role="status"></p>
+  <div id="notice" class="ui-notice" role="status"></div>
   <div class="workspace">
-    <section class="panel pad">
-      <div class="section-title"><h2>查找涂装</h2><i class="ic">search</i></div>
-      <p class="hint">同时满足两个条件；留空可忽略。</p>
+    <section class="ui-panel nav-pad" aria-labelledby="navigator-search-title">
+      <h2 id="navigator-search-title">查找涂装</h2>
+      <p class="hint">匹配所有已填写的搜索条件。</p>
       <form id="search" class="filters">
-        <div class="condition"><button type="button" id="field" class="field-picker" aria-haspopup="menu" aria-controls="field-menu" aria-expanded="false"></button><input id="query" type="search" aria-label="第一条件关键词" placeholder="输入关键词"></div>
-        <span class="and">且 (AND)</span>
-        <div class="condition"><button type="button" id="field2" class="field-picker" aria-haspopup="menu" aria-controls="field-menu" aria-expanded="false"></button><input id="query2" type="search" aria-label="第二条件关键词" placeholder="输入关键词"></div>
+        <div class="condition">
+          <button type="button" id="field" class="field-picker border ui-action compact" aria-haspopup="menu" aria-controls="field-menu" aria-expanded="false"></button>
+          <div class="field border no-margin"><input id="query" type="search" aria-label="第一条件关键词" placeholder="输入关键词"></div>
+        </div>
+        <div class="condition">
+          <button type="button" id="field2" class="field-picker border ui-action compact" aria-haspopup="menu" aria-controls="field-menu" aria-expanded="false"></button>
+          <div class="field border no-margin"><input id="query2" type="search" aria-label="第二条件关键词" placeholder="输入关键词"></div>
+        </div>
       </form>
-      <div class="result-line"><strong id="count" role="status">0 个结果</strong>
-        <div class="result-actions"><button class="quiet" id="expand-results" aria-haspopup="dialog" aria-controls="results-dialog" disabled>展开全部</button><button class="quiet" id="clear">清空条件</button></div>
+      <div class="result-line">
+        <strong id="count" role="status">0 个结果</strong>
+        <div class="ui-action-row">
+          <button class="ui-action compact" id="clear">清空条件</button>
+          <button class="border ui-action compact" id="expand-results" aria-haspopup="dialog" aria-controls="results-dialog" disabled>展开全部</button>
+        </div>
       </div>
+      <div id="search-status" class="ui-notice search-status" role="status" hidden></div>
       <div class="results" id="results" aria-label="搜索结果"></div>
     </section>
     <div class="right">
-      <section class="panel">
-        <div class="gallery-head"><div><h2 id="gallery-title">邻近涂装</h2><p class="hint" id="gallery-hint">选择涂装后，可对照游戏中的两排位置。</p></div><span class="chip" id="place" hidden></span></div>
-        <div class="game"><div class="game-title">我的设计 <span>／ 邻近预览</span></div>
-          <div class="game-scroll" id="viewport" tabindex="0" aria-label="左右滚动查看邻近列"><div class="game-grid" id="neighbours"><p class="empty">等待载入存档。</p></div></div>
+      <section class="ui-panel neighbour-panel" aria-labelledby="gallery-title">
+        <div class="gallery-head nav-pad">
+          <div><h2 id="gallery-title">邻近涂装</h2><p class="hint" id="gallery-hint">选择涂装后，可对照游戏中的两排位置。</p></div>
+          <span class="ui-badge" id="place" data-tone="active" hidden></span>
+        </div>
+        <div class="game">
+          <div class="game-title">我的设计 <span>邻近预览</span></div>
+          <div class="game-scroll" id="viewport" tabindex="0" aria-label="左右滚动查看邻近列">
+            <div class="game-grid" id="neighbours"><p class="ui-empty">等待载入存档</p></div>
+          </div>
         </div>
       </section>
-      <section class="panel pad" aria-label="定位操作">
-        <nav class="tabs" aria-label="定位器功能">
-          <button data-tab="navigation" aria-controls="navigation" aria-pressed="true">导航</button>
-          <button data-tab="calibration" aria-controls="calibration" aria-pressed="false">校准</button>
-          <button data-tab="records" aria-controls="records" aria-pressed="false">测量记录</button>
-        </nav>
+      <section class="ui-panel nav-pad" aria-label="定位操作">
+        <div class="navigator-tabs ui-action-row" role="group" aria-label="定位器功能">
+          <button class="border ui-action compact" data-tab="navigation" aria-controls="navigation" aria-pressed="true">导航</button>
+          <button class="border ui-action compact" data-tab="calibration" aria-controls="calibration" aria-pressed="false">校准</button>
+          <button class="border ui-action compact" data-tab="records" aria-controls="records" aria-pressed="false">测量记录</button>
+        </div>
         <div class="navgrid">
           <div>
             <div id="navigation">
-              <div class="step"><b>起点</b><button class="control" id="first" data-help="游戏位于第 1 列时使用。">从首列开始</button><button class="control" id="selected" data-help="将左侧所选涂装所在列设为起点。">从所选列开始</button></div>
-              <div class="step"><b>目标</b><button class="primary" id="target" data-help="从已设定的起点导航到所选涂装。">设为导航目标</button></div>
-              <div class="step"><b>途中</b><button class="control" id="confirm" aria-keyshortcuts="F1" data-help="在游戏中跳到末列后确认，也可按 F1。">确认已到末列 <kbd>F1</kbd></button><button class="control" id="reset" aria-keyshortcuts="F2" data-help="从起点重新计数并保留目标，也可按 F2。">重置导航 <kbd>F2</kbd></button><button class="control" id="stop" aria-keyshortcuts="F3" data-help="清除起点并结束定位，也可按 F3。">结束定位 <kbd>F3</kbd></button></div>
+              <div class="step ui-action-row">
+                <strong>起点</strong>
+                <button class="border ui-action compact" id="first" data-tooltip="游戏位于第 1 列时使用。">从首列开始</button>
+                <button class="border ui-action compact" id="selected">从所选列开始</button>
+              </div>
+              <div class="step ui-action-row"><strong>目标</strong><button class="primary ui-action compact" id="target">设为导航目标</button></div>
+              <div class="step ui-action-row">
+                <strong>途中</strong>
+                <button class="border ui-action compact" id="confirm" aria-keyshortcuts="F1" data-tooltip="在游戏中跳到末列后确认。">确认已到末列 <kbd>F1</kbd></button>
+                <button class="border ui-action compact" id="reset" aria-keyshortcuts="F2">重置导航 <kbd>F2</kbd></button>
+                <button class="border ui-action compact" id="stop" aria-keyshortcuts="F3" data-tooltip="清除起点并结束定位。">结束定位 <kbd>F3</kbd></button>
+              </div>
             </div>
             <div id="calibration" hidden>
-              <div class="step"><b>方向</b><button class="control" id="direction" data-help="在列表中段选好起点，再切回游戏向下滚动。">开始定向</button></div>
-              <div class="step"><b>测量</b><button class="control" id="wheel" data-help="测量滚轮每一格移动的列数。">开始滚轮测量</button><button class="control" id="record" data-help="选中实际落点并保存本次测量。">以所选列结束并记录</button></div>
-              <div class="step"><b>管理</b><button class="control" id="abandon" data-help="丢弃当前样本，保留已完成的记录。">放弃本次</button><button class="control" id="reset-calibration" data-help="清除已保存的测量记录，重新校准。">重置校准</button></div>
-              <p class="guide-line" id="calibration-status"></p>
+              <div class="step ui-action-row"><strong>方向</strong><button class="border ui-action compact" id="direction" data-tooltip="在列表中段选好起点，再切回游戏向下滚动。">开始定向</button></div>
+              <div class="step ui-action-row">
+                <strong>测量</strong>
+                <button class="border ui-action compact" id="wheel" data-tooltip="测量滚轮每一格移动的列数。">开始滚轮测量</button>
+                <button class="border ui-action compact" id="record">以所选列结束并记录</button>
+              </div>
+              <div class="step ui-action-row">
+                <strong>管理</strong>
+                <button class="border ui-action compact" id="abandon" data-tooltip="丢弃当前样本，保留已完成的记录。">放弃本次</button>
+                <button class="border ui-action compact" id="reset-calibration" aria-haspopup="dialog">重置校准</button>
+              </div>
+              <div class="guide-line" id="calibration-status" role="status"></div>
             </div>
-            <div id="records" hidden><p class="hint" id="records-empty">还没有样本。完成一次定向或滚轮测量后，记录会显示在这里。</p>
-              <table class="measure-log" id="records-table" hidden><thead><tr><th>类型</th><th>起点 → 落点</th><th>滚轮格数</th><th>列 / 格</th></tr></thead><tbody id="measurements"></tbody></table>
+            <div id="records" hidden>
+              <p class="ui-empty" id="records-empty">暂无测量记录</p>
+              <div class="measure-scroll">
+                <table class="measure-log" id="records-table" hidden>
+                  <thead><tr><th>类型</th><th>起点 → 落点</th><th>滚轮格数</th><th>列/格</th></tr></thead>
+                  <tbody id="measurements"></tbody>
+                </table>
+              </div>
             </div>
-            <p class="guide-line" id="route" role="status"></p>
+            <div class="guide-line" id="route" role="status"></div>
           </div>
-          <div class="readout" aria-live="polite"><small>游戏内浮窗预览</small><strong id="overlay-title">等待选择起点</strong><span id="overlay-text">从首列开始，或在左侧选中当前列的一份涂装。</span></div>
+          <div class="readout ui-panel" aria-live="polite">
+            <small>游戏内浮窗预览</small>
+            <strong id="overlay-title">等待选择起点</strong>
+            <div id="overlay-text"><span>从首列开始，或在列表中选中当前列的一份涂装。</span></div>
+          </div>
         </div>
-        <div class="helpbar"><i class="ic">info</i><span id="help">将指针停在按钮上，或用 Tab 聚焦，查看功能说明。</span></div>
       </section>
     </div>
   </div>
 </main>
 <div id="field-menu" class="field-menu" popover="auto" role="menu" aria-label="搜索字段"></div>
-<dialog id="status-dialog" aria-labelledby="dialog-title">
-  <h2 id="dialog-title">存档写入条件</h2><p id="dialog-reason"></p>
+<dialog id="status-dialog" class="ui-dialog" aria-labelledby="dialog-title">
+  <h2 id="dialog-title">存档写入条件</h2>
+  <div id="dialog-reason"></div>
   <p>游戏退出且同步结束后可写入存档。只读时仍可查找和定位涂装。</p>
-  <form method="dialog" class="dialog-actions"><button class="primary">完成</button></form>
+  <form method="dialog" class="ui-action-row ui-dialog-actions"><button class="tonal ui-action" autofocus>关闭</button></form>
 </dialog>
-<dialog id="results-dialog" aria-labelledby="results-title" aria-describedby="results-instructions">
+<dialog id="results-dialog" class="ui-dialog" aria-labelledby="results-title" aria-describedby="results-instructions">
   <div class="details-head">
-    <div><h2 id="results-title">全部查找结果</h2><p class="hint" id="result-summary"></p></div>
-    <form method="dialog"><button class="control" autofocus>关闭</button></form>
+    <div><h2 id="results-title">全部查找结果</h2><div class="hint" id="result-summary"></div></div>
+    <form method="dialog"><button class="border ui-action compact" autofocus>关闭</button></form>
   </div>
-  <p class="hint" id="results-instructions">点击缩略图查看大图，点击涂装名称选中并返回定位器。</p>
+  <div class="results-guidance">
+    <p class="hint" id="results-instructions">点击缩略图查看大图，点击涂装名称选中并返回定位器。</p>
+    <div id="dialog-search-status" class="ui-notice search-status" role="status" hidden></div>
+  </div>
   <div id="result-details" tabindex="0" aria-label="筛选结果详情"></div>
 </dialog>
-<dialog id="image-dialog" aria-labelledby="image-title"><div class="image-header"><strong id="image-title"></strong><form method="dialog"><button class="control">关闭</button></form></div><img id="full-image" alt=""><p class="image-caption" id="image-caption"></p></dialog>
+<dialog id="image-dialog" class="ui-dialog" aria-labelledby="image-title">
+  <div class="image-header">
+    <strong id="image-title"></strong><form method="dialog"><button class="border ui-action compact" autofocus>关闭</button></form>
+  </div>
+  <img id="full-image" alt="">
+  <div class="image-caption" id="image-caption"></div>
+</dialog>
+<dialog id="reset-calibration-dialog" class="ui-dialog" aria-labelledby="reset-calibration-title">
+  <h2 id="reset-calibration-title">重置校准？</h2>
+  <p>将清除已有的滚轮校准记录。使用滚轮定位前需重新校准。</p>
+  <form method="dialog" class="ui-action-row ui-dialog-actions">
+    <button class="ui-action" autofocus>取消</button>
+    <button id="confirm-reset-calibration" class="border text-danger ui-action" type="button">重置校准</button>
+  </form>
+</dialog>
 <div id="hover-image" popover="manual" aria-hidden="true"></div>
 </body>
 </html>

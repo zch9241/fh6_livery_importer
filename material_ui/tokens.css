@@ -1,0 +1,23 @@
+:root {
+  --ui-space-1: .25rem;
+  --ui-space-2: .5rem;
+  --ui-space-3: .75rem;
+  --ui-space-4: 1rem;
+  --ui-space-6: 1.5rem;
+  --ui-space-8: 2rem;
+  --ui-text-caption: .8125rem;
+  --ui-text-body: .875rem;
+  --ui-text-card: 1rem;
+  --ui-text-section: 1.25rem;
+  --ui-text-page: 1.75rem;
+  --ui-radius-field: .5rem;
+  --ui-radius-panel: .75rem;
+  --ui-radius-dialog: 1.5rem;
+  --ui-control-height: 2.5rem;
+  --ui-control-height-compact: 2.25rem;
+  --ui-icon-size: 1.25rem;
+  --ui-header-height: 4rem;
+  --ui-sidebar-width: 14rem;
+  --ui-content-width: 100rem;
+  --ui-content-padding: clamp(1rem, 2.5vw, 2rem);
+}

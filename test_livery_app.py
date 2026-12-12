@@ -9,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from threading import Thread
+from threading import Event, Thread
 from unittest.mock import patch
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -17,7 +17,7 @@ from urllib.request import Request, urlopen
 from dedupe_liveries import write_report
 from livery_app import Launcher, inspect_batch
 from livery_settings import Settings, SettingsStore, appearance, parse_settings
-from review_liveries import make_handler
+from review_liveries import ReviewConflict, make_handler
 from test_review_liveries import make_header
 from test_unpack_liveries import zip_bytes
 
@@ -186,6 +186,38 @@ class LauncherTests(unittest.TestCase):
             job = self.wait_for(request["id"])
         self.assertEqual(job["status"], "error")
         self.assertFalse(self.staging.exists())
+
+    def test_author_job_can_be_queried_and_shares_the_batch_worker(self):
+        author = {"id": "author-" + uuid.uuid4().hex, "action": "open", "save": str(self.save), "save_copy": True}
+        batch = self.request_for("unpack")
+        entered, release = Event(), Event()
+        run_author = self.launcher.run_author
+
+        def delay_author(key, data):
+            entered.set()
+            release.wait(8)
+            run_author(key, data)
+
+        with patch.object(self.launcher, "run_author", side_effect=delay_author):
+            try:
+                initial = self.launcher.start(author, author=True)
+                self.assertTrue(entered.wait(5))
+                self.assertEqual(self.launcher.job_state(author["id"]), initial)
+                self.assertEqual(self.launcher.start(author, author=True), initial)
+                with self.assertRaises(ReviewConflict):
+                    self.launcher.start({**author, "save_copy": False}, author=True)
+                with self.assertRaises(ReviewConflict):
+                    self.launcher.start(batch)
+                self.assertIsNone(self.launcher.job_state(batch["id"]))
+            finally:
+                release.set()
+
+        completed = self.wait_for(author["id"])
+        self.assertEqual(completed["status"], "done", completed)
+        self.assertEqual(self.launcher.start(author, author=True), completed)
+        self.assertEqual(len(list(self.backup.iterdir())), 1)
+        self.launcher.start(batch)
+        self.assertEqual(self.wait_for(batch["id"])["status"], "done")
 
     def test_tools_report_bad_archive_and_continue_uses_recorded_save(self):
         (self.source / "坏包.zip").write_bytes(b"broken zip")

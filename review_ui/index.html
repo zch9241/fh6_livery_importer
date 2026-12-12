@@ -4,67 +4,102 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>FH6 涂装审核</title>
-  <link id="beer-styles" rel="stylesheet" href="material/beer-5.0.3.min.css">
+  <link rel="stylesheet" href="material/beer-5.0.3.min.css">
+  <link rel="stylesheet" href="material/tokens.css">
   <link rel="stylesheet" href="material/theme.css">
+  <link rel="stylesheet" href="material/components.css">
+  <link rel="stylesheet" href="material/layout.css">
   <link rel="stylesheet" href="review.css">
   <script src="material/ui.js" defer></script>
   <script src="review.js" defer></script>
 </head>
-<body>
-  <header class="review-header">
-    <div>
-      <h1>FH6 涂装审核</h1>
-      <p id="batch"></p>
-      <div id="notice" role="status" aria-live="polite"></div>
-      <details id="save-path" class="path-disclosure" hidden>
-        <summary>存档路径</summary>
-        <p id="save-path-value"></p>
-      </details>
+<body class="review-shell">
+  <header class="ui-topbar review-header">
+    <div class="review-heading">
+      <div class="ui-brand">
+        <span class="ui-icon" aria-hidden="true">directions_car</span>
+        <div class="review-heading-line">
+          <span>FH6 涂装导入器</span>
+          <h1 class="no-margin">涂装审核</h1>
+        </div>
+      </div>
     </div>
-    <div class="header-actions">
-      <a id="back-to-home" class="button" href="../../" hidden>返回首页</a>
-      <a id="back-to-review" class="button" href="./" hidden>返回审核</a>
-      <button id="back-to-batch" type="button" hidden>上一步（同批审核）</button>
-      <button id="back-to-save" type="button" hidden>上一步（存档审核）</button>
-      <button id="open-metadata" type="button" class="tonal" hidden>下一步（元数据预览）</button>
-      <button id="back-to-metadata" type="button" hidden>上一步（元数据预览）</button>
-      <button id="open-import" type="button" class="tonal" hidden>下一步（导入与恢复）</button>
-      <button id="refresh" type="button">刷新审核</button>
+    <div class="header-actions ui-action-row">
+      <a id="back-to-home" class="button ui-action" href="../../" hidden>返回首页</a>
+      <a id="back-to-review" class="button ui-action" href="./" hidden>返回审核</a>
+      <button id="refresh" type="button" class="border ui-action">刷新审核</button>
     </div>
   </header>
+  <div class="review-flow">
+    <div class="review-flow-row">
+      <ol class="review-progress" aria-label="涂装导入阶段">
+        <li data-phase="backup"><span class="step-marker" aria-hidden="true"></span>全量备份<span class="step-status ui-sr-only"></span></li>
+        <li data-phase="batch"><span class="step-marker" aria-hidden="true"></span>同批审核<span class="step-status ui-sr-only"></span></li>
+        <li data-phase="save"><span class="step-marker" aria-hidden="true"></span>存档审核<span class="step-status ui-sr-only"></span></li>
+        <li data-phase="metadata"><span class="step-marker" aria-hidden="true"></span>元数据预览<span class="step-status ui-sr-only"></span></li>
+        <li data-phase="import"><span class="step-marker" aria-hidden="true"></span>导入与恢复<span class="step-status ui-sr-only"></span></li>
+      </ol>
+      <div class="review-phase-actions ui-action-row">
+        <button id="back-to-batch" type="button" class="border ui-action compact" hidden>返回同批审核</button>
+        <button id="back-to-save" type="button" class="border ui-action compact" hidden>返回存档审核</button>
+        <button id="open-metadata" type="button" class="tonal ui-action compact" aria-describedby="metadata-gate" hidden>进入元数据预览</button>
+        <button id="back-to-metadata" type="button" class="border ui-action compact" hidden>返回元数据预览</button>
+        <button id="open-import" type="button" class="tonal ui-action compact" hidden>进入导入与恢复</button>
+      </div>
+    </div>
+    <div class="review-flow-context">
+      <dl class="review-context">
+        <div id="batch-context" hidden><dt>批次</dt><dd id="batch"></dd></div>
+        <div id="save-path" hidden><dt>审核存档</dt><dd id="save-path-value"></dd></div>
+      </dl>
+      <p id="metadata-gate" class="danger" hidden></p>
+    </div>
+    <div id="notice" role="status" aria-live="polite"></div>
+  </div>
   <details id="scan-summary" class="scan-summary" hidden>
     <summary id="scan-count"></summary>
     <ul id="scan-errors"></ul>
   </details>
-  <main id="review" class="batch-phase">
-    <aside aria-label="审核导航">
-      <ol class="review-progress" aria-label="涂装导入审核进度">
-        <li data-phase="backup"><span class="step-number" aria-hidden="true">1</span>全量备份</li>
-        <li data-phase="batch"><span class="step-number" aria-hidden="true">2</span>同批审核</li>
-        <li data-phase="save"><span class="step-number" aria-hidden="true">3</span>存档审核</li>
-        <li data-phase="metadata"><span class="step-number" aria-hidden="true">4</span>元数据预览</li>
-        <li data-phase="import"><span class="step-number" aria-hidden="true">5</span>导入与恢复</li>
-      </ol>
-      <div id="save-navigation" hidden>
-        <div id="filters" class="filters" aria-label="按审核状态筛选"></div>
-        <nav id="candidates" aria-label="候选涂装"></nav>
+  <main id="review">
+    <aside id="save-navigation" aria-labelledby="candidate-heading" hidden>
+      <div class="candidate-controls">
+        <h2 id="candidate-heading">候选涂装</h2>
+        <dl id="candidate-stats" class="candidate-stats"></dl>
+        <label for="candidate-search">搜索候选</label>
+        <div class="field border no-margin">
+          <input type="search" id="candidate-search" placeholder="名称、车型、作者或编号" autocomplete="off" aria-controls="candidates">
+        </div>
+        <div id="filters" class="ui-action-row" role="group" aria-label="按审核状态筛选"></div>
+        <p id="candidate-count" class="subtle" role="status"></p>
       </div>
+      <nav id="candidates" aria-label="候选涂装"></nav>
     </aside>
-    <section id="workspace" aria-label="涂装对照" aria-busy="true">
-      <p class="empty">正在读取本批涂装…</p>
+    <section id="workspace" aria-label="涂装审核" aria-busy="true">
+      <p class="ui-empty">正在读取本批涂装…</p>
     </section>
   </main>
-  <dialog id="batch-comparison" aria-label="同批涂装对照"></dialog>
-  <dialog id="author-dialog" aria-labelledby="author-dialog-title"></dialog>
-  <dialog id="author-failures-dialog" aria-labelledby="author-failures-title"></dialog>
-  <dialog id="import-dialog" aria-labelledby="import-dialog-title" aria-describedby="import-dialog-description"></dialog>
-  <dialog id="delete-dialog" aria-labelledby="delete-dialog-title" aria-describedby="delete-dialog-description"></dialog>
-  <dialog id="restore-dialog" aria-labelledby="restore-dialog-title"></dialog>
-  <dialog id="file-changes-dialog" aria-labelledby="file-changes-title"></dialog>
-  <img id="hover-preview" alt="" aria-hidden="true" hidden>
-  <dialog id="full-preview" aria-label="涂装全图">
-    <button type="button" class="tonal" autofocus>关闭全图</button>
-    <img alt="">
+  <dialog id="batch-comparison" class="ui-dialog" aria-label="同批涂装对照"></dialog>
+  <dialog id="livery-details" class="ui-dialog" aria-labelledby="livery-details-title">
+    <header class="comparison-head">
+      <h2 id="livery-details-title"></h2>
+      <button type="button" class="border ui-action compact" autofocus>关闭</button>
+    </header>
+    <div class="livery-details-body"></div>
+    <div class="ui-action-row ui-dialog-actions livery-details-actions"></div>
+  </dialog>
+  <dialog id="author-dialog" class="ui-dialog" aria-labelledby="author-dialog-title"></dialog>
+  <dialog id="author-failures-dialog" class="ui-dialog" aria-labelledby="author-failures-title"></dialog>
+  <dialog id="import-dialog" class="ui-dialog" aria-labelledby="import-dialog-title" aria-describedby="import-dialog-description"></dialog>
+  <dialog id="delete-dialog" class="ui-dialog" aria-labelledby="delete-dialog-title" aria-describedby="delete-dialog-description"></dialog>
+  <dialog id="restore-dialog" class="ui-dialog" aria-labelledby="restore-dialog-title"></dialog>
+  <dialog id="file-changes-dialog" class="ui-dialog" aria-labelledby="file-changes-title"></dialog>
+  <img id="hover-preview" popover="manual" alt="" aria-hidden="true">
+  <dialog id="full-preview" class="ui-dialog" aria-labelledby="full-preview-title">
+    <header class="full-preview-head">
+      <h2 id="full-preview-title"></h2>
+      <button type="button" class="border ui-action compact" autofocus>关闭大图</button>
+    </header>
+    <div class="full-preview-media"><img alt=""></div>
   </dialog>
 </body>
 </html>

@@ -63,7 +63,10 @@ BEER_CDN = "https://cdn.jsdelivr.net/npm/beercss@5.0.3/dist/cdn"
 MATERIAL_FONTS = tuple(f"material-symbols-{style}.woff2" for style in ("outlined", "rounded", "sharp", "subset"))
 MATERIAL_ASSETS = {
     "material/beer-5.0.3.min.css": ("beer-5.0.3.min.css", "text/css; charset=utf-8"),
+    "material/tokens.css": ("tokens.css", "text/css; charset=utf-8"),
     "material/theme.css": ("theme.css", "text/css; charset=utf-8"),
+    "material/components.css": ("components.css", "text/css; charset=utf-8"),
+    "material/layout.css": ("layout.css", "text/css; charset=utf-8"),
     "material/ui.js": ("ui.js", "text/javascript; charset=utf-8"),
     **{f"material/{filename}": (filename, "font/woff2") for filename in MATERIAL_FONTS},
 }
