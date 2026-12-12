@@ -3,11 +3,12 @@ from __future__ import annotations
 import ctypes
 import os
 import stat
+import sys
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-PROJECT_ROOT = Path(__file__).resolve().parent
+PROJECT_ROOT = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve().parent
 DEFAULT_STAGING_ROOT = PROJECT_ROOT / "staging"
 DEFAULT_BACKUP_ROOT = PROJECT_ROOT / "backup"
 STEAM_SAVE_PATH = Path("XboxGames/GameSave/pgs")

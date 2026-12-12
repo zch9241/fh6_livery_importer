@@ -57,41 +57,61 @@
 
 依旧由于脑瘫 PG 的扎啤操作，地平线 6 的 mod 检测变得严格，基于按键模拟输入的涂装定位器不再可用，本程序完成了必要的功能（基于监听输入的半自动定位）。
 
-## 环境要求
+## Windows 免安装版
 
+1. 前往 [Releases](https://github.com/zch9241/fh6_livery_importer/releases) 下载以 `-win64.zip` 结尾的压缩包，适用于 Windows 10 / 11 x64，无需安装 Python 或 uv。
+2. 完整解压到有写入权限的文件夹，保留与 EXE 同级的 `_internal` 目录。
+3. 双击 `FH6-Livery-Importer.exe`，等待默认浏览器打开本地界面。使用期间请保持终端窗口开启。
+
+默认备份和批次目录为 EXE 旁的 `backup` 和 `staging`。升级前请保留这两个目录，未完成的批次请保持原路径。设置和最近记录保存在 `%LOCALAPPDATA%\FH6LiveryImporter`。
+
+## 从源码运行
 - Windows 10 / 11
 - Python 3.13+
 - [uv](https://docs.astral.sh/uv/)
 - 《极限竞速：地平线 6》
 
-## 快速开始
+### 快速开始
 
 克隆仓库：
 
-​```bash
+```bash
 git clone https://github.com/zch9241/fh6_livery_importer.git
 cd fh6_livery_importer
-​```
+```
 
 安装依赖：
 
-​```bash
+```bash
 uv sync
-​```
+```
 
 启动工具：
 
-​```bash
+```bash
 uv run livery_app.py
-​```
+```
 
 也可以在安装依赖后双击 `start_livery_importer.cmd` 启动。
 
 启动后，工具将在默认浏览器中打开本地 Web UI。
 使用期间请保持终端窗口开启。
 
-目前仅提供源码运行方式，从二进制文件启动，我懒不想做（
+### 构建和发布（维护者）
 
+在 Windows x64 上安装带有 Tcl/Tk 的 Python 3.13、Git、uv 和 Node.js，在仓库根目录用 PowerShell 执行以下命令。任一步失败时先排查错误。
+
+```powershell
+uv sync --locked --group build --python 3.13
+$env:PYTHONUTF8 = '1'
+.venv\Scripts\python.exe -m unittest discover
+node test_cache_storage.mjs
+.venv\Scripts\python.exe scripts/build_release.py
+```
+
+构建脚本会自检 EXE 并在 `dist/` 生成 ZIP 和 `SHA256SUMS.txt`。界面资源从 Git 跟踪的文件中复制，新增资源需先加入 Git。
+
+在 GitHub Actions 中手动运行 **Windows release** 可以下载测试包。正式发版时，确认 `pyproject.toml` 和 `uv.lock` 中的版本一致，提交并推送所有改动，再为该提交推送对应标签，例如 `git tag v0.1.0` 和 `git push origin v0.1.0`。工作流通过测试和构建后会创建 Release 草稿。下载草稿附件，解压试运行，检查文件选择器、定位浮窗和备份路径，确认无误后手动发布。
 ## 工具运行流程
 
 ### 1. 启动工具

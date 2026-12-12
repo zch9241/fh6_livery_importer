@@ -167,8 +167,9 @@ def pick_local(data: dict) -> dict:
     kind, initial = data.get("kind"), data.get("initial", "")
     if kind not in ("directory", "manifest", "cars_json") or not isinstance(initial, str):
         raise ValueError("无效的路径选择请求。")
+    picker = ["--picker"] if getattr(sys, "frozen", False) else ["-m", "livery_picker"]
     selection = subprocess.run(
-        [sys.executable, "-m", "livery_picker", kind, initial],
+        [sys.executable, *picker, kind, initial],
         cwd=HOME_UI.parent, capture_output=True, encoding="utf-8", errors="replace",
         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
     )

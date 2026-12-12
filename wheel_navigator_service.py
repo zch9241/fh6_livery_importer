@@ -140,8 +140,9 @@ def overlay_command(action: str, **values) -> dict:
                     if launch:
                         if action == "status":
                             return {"active": False}
-                        subprocess.Popen([sys.executable, str(Path(__file__).with_name("wheel_navigator_overlay.py")),
-                                          str(directory)], creationflags=subprocess.CREATE_NO_WINDOW,
+                        overlay = ("--overlay" if getattr(sys, "frozen", False)
+                                   else str(Path(__file__).with_name("wheel_navigator_overlay.py")))
+                        subprocess.Popen([sys.executable, overlay, str(directory)], creationflags=subprocess.CREATE_NO_WINDOW,
                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
                 sleep(0.04)
                 continue
