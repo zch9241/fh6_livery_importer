@@ -161,8 +161,9 @@ class LiveDynamic:
 class DynamicNavigation(Navigation):
     """Use the live estimate for guidance without recording a trial or its history."""
 
-    def __init__(self, start, columns, calibration, *, resume_on_focus=False):
+    def __init__(self, start, columns, calibration, *, resume_on_focus=False, dynamic_compensation=True):
         super().__init__(start, columns, calibration, resume_on_focus=resume_on_focus)
+        self.dynamic_compensation = dynamic_compensation
         self.frame_capture = None
         self.live = None
         self.reset_direction = True
@@ -182,7 +183,7 @@ class DynamicNavigation(Navigation):
     def focus_changed(self, in_game):
         before = self.state
         super().focus_changed(in_game)
-        if self.state == "active" and before != "active" and self.calibration.ready:
+        if self.dynamic_compensation and self.state == "active" and before != "active" and self.calibration.ready:
             self.reset_direction = True
             if self.frame_capture is None or self.frame_capture.done.is_set():
                 self._start_capture()

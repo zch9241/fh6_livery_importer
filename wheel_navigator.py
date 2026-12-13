@@ -384,7 +384,8 @@ class WheelNavigator:
         self.stop_navigation()
         self.capture = None
         self.waiting_end = False
-        self.nav = DynamicNavigation(entry, self.catalogue.columns, self.calibration)
+        self.nav = DynamicNavigation(entry, self.catalogue.columns, self.calibration,
+                                     dynamic_compensation=SettingsStore().load().settings.dynamic_compensation)
         self.session_started_at = monotonic()
         self.notice.set(f"起点已设为第 {entry.column} 列。请切回 FH6，{MOUSE_GUIDANCE}。"
                         "换菜单或用键盘、手柄移动列表后请重新确认当前列。")

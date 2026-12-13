@@ -91,7 +91,7 @@ function updateControls() {
     !startColumn || startColumn === 1 || startColumn === view.columns ? "请在首列和末列之间选择起点。" : "";
   byId("trial-hint").textContent = trialHint;
   byId("trial").disabled = selectionUnavailable || Boolean(session || trialHint);
-  byId("overlay-title").parentElement.hidden = !session && !byId("experiment").hidden;
+  byId("overlay-title").parentElement.hidden = !session && !byId("records").hidden && byId("experiment").open;
   byId("trial-save").disabled = selectionUnavailable || !trial;
   byId("trial-cancel").disabled = busy || !trial;
   for (const id of ["trial-condition", "trial-mode", "trial-fps", "trial-frames"]) byId(id).disabled = busy || trial;
@@ -772,6 +772,7 @@ menu.onkeydown = event => {
 };
 
 const tabs = document.querySelectorAll("[data-tab]");
+byId("experiment").addEventListener("toggle", updateControls);
 function showTab(id) {
   for (const tab of tabs) {
     const active = tab.dataset.tab === id;

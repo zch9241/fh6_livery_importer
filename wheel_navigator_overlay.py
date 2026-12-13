@@ -74,6 +74,7 @@ class OverlayWake:
 
 class Overlay:
     run: DynamicNavigation | None = None
+    dynamic_compensation: bool = True
     pending_layout: Future | None = None
     overlay_wake: OverlayWake | None = None
 
@@ -161,6 +162,7 @@ class Overlay:
         self.completion = data.get("completion")
         self.origin, self.target = start, target
         self.columns, self.from_first = columns, data["from_first"]
+        self.dynamic_compensation = data.get("dynamic_compensation", True) is True
         self.calibration, self.records_revision = calibration, version
         self.capture = measurement
         self.restart()
@@ -193,7 +195,8 @@ class Overlay:
             self.wheel.wake = self.overlay_wake.ready
 
     def set_origin(self, entry: Livery) -> None:
-        self.run = DynamicNavigation(entry, self.columns, self.calibration, resume_on_focus=True)
+        self.run = DynamicNavigation(entry, self.columns, self.calibration, resume_on_focus=True,
+                                     dynamic_compensation=self.dynamic_compensation)
         self.start_at = monotonic()
         self.run.focus_changed(self.in_game)
         if self.calibration.ready:

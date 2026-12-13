@@ -158,10 +158,11 @@ def overlay_command(action: str, **values) -> dict:
 
 def start_overlay(location: SaveLocation, backup: Path, revision: str, start: dict, target: dict,
                   columns: int, *, from_first: bool, capture: str = "", completion: dict | None = None,
-                  trial: dict | None = None) -> dict:
+                  trial: dict | None = None, dynamic_compensation: bool = True) -> dict:
     return overlay_command("start", save=str(location.path), save_copy=location.is_copy, backup=str(backup),
                            revision=revision, start=start, target=target, columns=columns,
-                           from_first=from_first, capture=capture, completion=completion, trial=trial)
+                           from_first=from_first, capture=capture, completion=completion, trial=trial,
+                           dynamic_compensation=dynamic_compensation)
 
 
 class NavigatorPage:
@@ -251,5 +252,6 @@ class NavigatorPage:
                 target = catalogue.entries[data["target"]] if action == "start" else start
                 return start_overlay(location, settings.backup_root, revision, entry_view(start), entry_view(target),
                                      catalogue.columns, from_first=first, capture=action if action != "start" else "",
-                                     trial=data.get("trial") if action == "trial" else None)
+                                     trial=data.get("trial") if action == "trial" else None,
+                                     dynamic_compensation=settings.dynamic_compensation)
         raise ValueError("定位操作无效。")

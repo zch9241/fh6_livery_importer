@@ -474,6 +474,15 @@ function buildSettingsForm() {
         caption.append(input, copy);
         choices.append(caption);
       }
+      const compensation = node("label", undefined, "check");
+      const toggle = node("input");
+      toggle.type = "checkbox";
+      toggle.id = "setting-dynamic_compensation";
+      const copy = node("span");
+      copy.append(node("strong", "动态补偿"),
+        node("span", "根据游戏帧时间估算快速滚动的距离，理论定位精度更高", "muted"));
+      compensation.append(toggle, copy);
+      choices.append(compensation);
       category.append(choices);
     }
     for (const [field, label, kind, description] of paths) {
@@ -533,6 +542,7 @@ function showSettings(snapshot = state.home.settings) {
   byId("setting-cars_cdn_url").value = values.cars_cdn_url ?? "";
   for (const [field] of [...settingsPaths, ...settingsNumbers]) byId("setting-" + field).value = values[field] ?? "";
   byId("setting-save_is_copy").checked = values.save_is_copy;
+  byId("setting-dynamic_compensation").checked = values.dynamic_compensation ?? true;
   const mode = settingsForm.elements.navigation_mode;
   mode.value = values.simulated_navigation ? "simulated" : "listen";
   [...mode].find(input => input.checked).dispatchEvent(new Event("change", {bubbles: true}));
@@ -544,6 +554,7 @@ function showSettings(snapshot = state.home.settings) {
 function settingsDraft() {
   const values = {
     save_is_copy: byId("setting-save_is_copy").checked,
+    dynamic_compensation: byId("setting-dynamic_compensation").checked,
     simulated_navigation: settingsForm.elements.navigation_mode.value === "simulated",
     ...AppearanceSettings.values(),
     cars_cdn_url: byId("setting-cars_cdn_url").value.trim() || null,

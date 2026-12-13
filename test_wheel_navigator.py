@@ -852,6 +852,47 @@ class Win32Tests(unittest.TestCase):
         overlay.stop()
         self.assertIsNone(overlay.wheel.wake)
 
+    def test_navigation_reads_compensation_setting_on_each_start(self):
+        from wheel_navigator_service import NavigatorPage
+
+        store = Mock()
+        page = NavigatorPage(store)
+        catalogue = Mock(revision="rev", columns=60, entries={"a": livery(10), "b": livery(13)})
+        page.pages["test"] = (Mock(), catalogue)
+        with (patch("wheel_navigator_service.account_for") as account,
+              patch("wheel_navigator_service.overlay_command") as command):
+            account.return_value.read_layout_snapshot.return_value = (None, "rev")
+            for enabled in (True, False):
+                store.load.return_value.settings.dynamic_compensation = enabled
+                page.request(dict(action="start", page="test", revision="rev", start="a", target="b"))
+                self.assertIs(command.call_args.kwargs["dynamic_compensation"], enabled)
+
+    def test_disabled_compensation_never_starts_collector(self):
+        from wheel_navigator_win import WheelEvent
+
+        factory = self.enterContext(patch("wheel_dynamic.FrameCapture"))
+        self.enterContext(patch("wheel_navigator_overlay.OverlayWake"))
+        overlay = self.trial_overlay()
+        overlay.wheel.in_game.return_value = True
+        overlay.capture = None
+        overlay.dynamic_compensation = False
+        overlay.calibration = calibrated()
+        overlay.origin, overlay.target, overlay.columns = livery(10), livery(13), 60
+        overlay.restart(allow_end_route=False)
+        overlay.run.focus_changed(False)
+        overlay.wheel.pending_events.return_value = [
+            WheelEvent(overlay.start_at + gap, True, -120) for gap in [0, .004]]
+        overlay.drain_events()
+        self.assertEqual(overlay.run.position, 14)
+        self.assertFalse(overlay.run.dynamic)
+        overlay.restart(allow_end_route=False)
+        self.assertEqual(overlay.run.position, 10)
+        overlay.from_first, overlay.target = True, livery(59)
+        overlay.restart()
+        overlay.confirm_end()
+        self.assertEqual(overlay.run.position, 60)
+        factory.assert_not_called()
+
     def test_navigation_without_collector_counts_raw_and_resets(self):
         from wheel_navigator_win import WheelEvent
 

@@ -43,6 +43,7 @@ class Settings:
     theme_source: str = "windows"
     theme_color: str = "#4e509e"
     cars_cdn_url: str | None = None
+    dynamic_compensation: bool = True
 
     @property
     def unpack_limits(self) -> UnpackLimits:
@@ -122,6 +123,10 @@ def parse_settings(data: dict) -> Settings:
     if type(data.get("simulated_navigation", False)) is not bool:
         raise ValueError("设置中的模拟按键开关无效。")
     defaults["simulated_navigation"] = data.get("simulated_navigation", False)
+    compensation = data.get("dynamic_compensation", defaults["dynamic_compensation"])
+    if type(compensation) is not bool:
+        raise ValueError("设置中的动态补偿开关无效。")
+    defaults["dynamic_compensation"] = compensation
     for name, choices in (("theme_mode", ("system", "light", "dark")), ("theme_source", ("windows", "custom"))):
         value = data.get(name, defaults[name])
         if value not in choices:

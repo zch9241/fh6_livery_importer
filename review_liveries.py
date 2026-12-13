@@ -1050,6 +1050,7 @@ class ReviewBatch:
         target = {"key": name, **position, "car_id": int(item["carid"]), "name": item["name"] or name}
         result = start_overlay(self.importer.location, self.importer.backup_root, locations["revision"], start, target,
                                locations["total_columns"], from_first=True,
+                               dynamic_compensation=self.settings_store.load().settings.dynamic_compensation,
                                completion={"scope": self.location_scope, "key": item["completion_key"]})
         result["message"] = f"请切回「我的设计」首页。{result['message']}"
         return result

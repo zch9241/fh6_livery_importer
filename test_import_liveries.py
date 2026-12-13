@@ -518,10 +518,13 @@ class ImportTests(unittest.TestCase):
         self.assertIn("已找不到", refreshed["old_versions"][0]["error"])
         self.assertNotEqual(result["revision"], refreshed["revision"])
         self.assertTrue(review.locations_from_history(known_revision=refreshed["revision"])["unchanged"])
+        saved_settings = store.load()
+        store.save(replace(saved_settings.settings, dynamic_compensation=False), saved_settings.revision)
         with (patch("review_liveries.game_running", return_value=True),
               patch("review_liveries.start_overlay", return_value={"message": "定位", "session": "test"}) as overlay):
             response = review.locate_in_game({**locate_imported, "method": "wheel"})
         self.assertEqual(response["session"], "test")
+        self.assertIs(overlay.call_args.kwargs["dynamic_compensation"], False)
         self.assertEqual(overlay.call_args.args[4]["row"], 2)
         self.assertEqual(overlay.call_args.args[4]["column"], 1)
         record_location_completion(**overlay.call_args.kwargs["completion"], session=response["session"])

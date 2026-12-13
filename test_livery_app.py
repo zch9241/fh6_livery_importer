@@ -65,6 +65,16 @@ class LauncherTests(unittest.TestCase):
             time.sleep(0.02)
         return job
 
+    def test_dynamic_compensation_defaults_on_and_persists_false(self):
+        self.assertTrue(parse_settings({"schema_version": 1}).dynamic_compensation)
+        snapshot = self.store.load()
+        self.assertTrue(snapshot.settings.dynamic_compensation)
+        self.store.save(replace(snapshot.settings, dynamic_compensation=False), snapshot.revision)
+        self.assertFalse(SettingsStore(self.store.directory).load().settings.dynamic_compensation)
+        for invalid in (0, "false", None):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "动态补偿"):
+                parse_settings({"schema_version": 1, "dynamic_compensation": invalid})
+
     def test_car_cdn_setting_persists_and_can_be_cleared(self):
         url = "https://mirror.example/fh6/cars.json"
         self.assertIsNone(parse_settings({"schema_version": 1}).cars_cdn_url)
