@@ -72,6 +72,8 @@ function updateControls() {
   const locked = resultsLocked();
   const selectionUnavailable = locked || !view?.columns || !selected;
   const calibration = view?.calibration;
+  byId("suggest-fps").disabled = busy || Boolean(session) || !calibration?.ready;
+  byId("effective-fps").disabled = busy || Boolean(session);
   byId("first").disabled = unavailable || locked || capture;
   byId("selected").disabled = selectionUnavailable || capture;
   byId("target").disabled = selectionUnavailable || capture || !origin;
@@ -82,9 +84,20 @@ function updateControls() {
   byId("stop").disabled = busy || !navigating;
   byId("direction").disabled = selectionUnavailable || capture || Boolean(calibration?.direction || calibration?.error);
   byId("wheel").disabled = selectionUnavailable || capture || !calibration?.direction || calibration.ready;
-  byId("record").disabled = selectionUnavailable || !capture;
-  byId("abandon").disabled = busy || !capture;
-  byId("reset-calibration").disabled = busy || !view;
+  const trial = capture === "trial";
+  const startColumn = entries?.get(selected)?.column;
+  const trialHint = trial ? "" : session ? "请先结束当前会话。" :
+    !calibration?.ready ? "请先在「校准」中完成定向和两次测量。" :
+    !startColumn || startColumn === 1 || startColumn === view.columns ? "请在首列和末列之间选择起点。" : "";
+  byId("trial-hint").textContent = trialHint;
+  byId("trial").disabled = selectionUnavailable || Boolean(session || trialHint);
+  byId("overlay-title").parentElement.hidden = !session && !byId("experiment").hidden;
+  byId("trial-save").disabled = selectionUnavailable || !trial;
+  byId("trial-cancel").disabled = busy || !trial;
+  for (const id of ["trial-condition", "trial-mode", "trial-fps", "trial-frames"]) byId(id).disabled = busy || trial;
+  byId("record").disabled = selectionUnavailable || !capture || trial;
+  byId("abandon").disabled = busy || !capture || trial;
+  byId("reset-calibration").disabled = busy || !view || trial;
   for (const id of ["auto", "game", "copy", "refresh"]) byId(id).disabled = busy;
   byId("expand-results").disabled = !view || locked;
   for (const id of ["results", "result-details"]) {
@@ -98,6 +111,7 @@ function updateControls() {
 
 function drawCalibration() {
   const {ready, direction, measurements, retry, samples, error} = view.calibration;
+  byId("fps-suggestions").replaceChildren();
   const status = byId("calibration-status");
   if (error) {
     status.replaceChildren(node("strong", "校准记录无法读取"), node("p", "重置校准后可重新测量。"),
@@ -218,17 +232,17 @@ function profile(entry) {
 
 function drawNeighbours() {
   const gallery = byId("neighbours");
-  const entry = entries?.get(selected) || entries?.get(target) || view?.entries[0];
+  const current = entries?.get(selected) || entries?.get(target);
+  byId("selection").textContent = current ? (selected ? "已选  " : "目标  ") + current.name : "请从搜索结果中选择涂装";
+  byId("place").hidden = !current;
+  byId("place").textContent = current ? position(current) : "";
   gallery.replaceChildren();
-  byId("place").hidden = !entry;
-  byId("gallery-title").textContent = selected ? "所选涂装位置" : target ? "目标涂装附近" : "邻近涂装";
-  byId("gallery-hint").textContent = selected || target ? "按游戏顺序排列，亮色边框标出当前查看的涂装。" :
-    "选择涂装后，可对照游戏中的两排位置。";
+  if (!byId("neighbour-panel").open) return;
+  const entry = current || view?.entries[0];
   if (!entry) {
     gallery.append(node("p", "存档没有涂装", "ui-empty"));
     return;
   }
-  byId("place").textContent = position(entry);
   for (let col = Math.max(1, entry.column - 2); col <= Math.min(view.columns, entry.column + 2); col++) {
     if (col === entry.column) gallery.append(profile(entry));
     const stack = node("div", undefined, "gcol");
@@ -246,6 +260,10 @@ function drawNeighbours() {
   }
   revealActiveTile();
 }
+
+byId("neighbour-panel").addEventListener("toggle", () => {
+  if (view) drawNeighbours();
+});
 
 function revealActiveTile() {
   const card = byId("neighbours").querySelector(".active");
@@ -530,9 +548,9 @@ async function command(action, values, after) {
 function startFrom(key) {
   const chooseOrigin = () => {
     const column = key === "first" ? 1 : entries.get(key).column;
-    clearNavigation("选中要找的涂装，点击「设为导航目标」。");
+    clearNavigation();
     origin = key;
-    readout("起点已设置", `第 ${column} 列`, byId("route").textContent);
+    readout("起点已设置", `第 ${column} 列`, "选中要找的涂装，点击「设为导航目标」。");
     drawNeighbours();
     updateControls();
   };
@@ -543,7 +561,10 @@ function startFrom(key) {
 function showSession(message) {
   const entry = entries.get(target);
   if (entry) readout(message, entry.name, position(entry));
-  else readout(message, "滚动完成后切回工具，选择实际落点并记录。");
+  else {
+    const [title, ...details] = message.split("\n");
+    readout(title, ...details, "滚动完成后切回工具，选择实际落点并记录。");
+  }
 }
 
 byId("auto").addEventListener("click", () => load("load"));
@@ -577,14 +598,94 @@ byId("stop").addEventListener("click", () => {
     drawNeighbours();
   });
 });
-for (const id of ["direction", "wheel"]) {
-  byId(id).addEventListener("click", () => command(id, {start: selected}, () => {
-    capture = true;
-    origin = target = undefined;
-    drawNeighbours();
-    byId("route").textContent += "。滚动完成后切回工具，选择实际落点并记录。";
-  }));
+byId("trial-frames").onchange = () => {
+  const off = byId("trial-frames").value === "off";
+  byId("frame-hint").hidden = off;
+  if (off) byId("trial-manual").open = true;
+};
+for (const id of ["direction", "wheel", "trial"]) {
+  byId(id).addEventListener("click", () => {
+    const values = {start: selected};
+    if (id === "trial") {
+      const fps = byId("trial-fps");
+      const effective = byId("effective-fps");
+      if (!fps.validity.valid || !effective.validity.valid) {
+        byId("trial-manual").open = true;
+        (fps.validity.valid ? effective : fps).reportValidity();
+        return;
+      }
+      values.trial = {condition: byId("trial-condition").value, mode: byId("trial-mode").value,
+        frames: byId("trial-frames").value === "auto",
+        fps: fps.value ? fps.valueAsNumber : null,
+        effective_fps: effective.value ? effective.valueAsNumber : null};
+    }
+    command(id, values, () => {
+      capture = id;
+      origin = target = undefined;
+      if (id === "trial") {
+        byId("results").querySelector('[aria-pressed="true"]')?.setAttribute("aria-pressed", "false");
+        selected = undefined;
+      }
+      drawNeighbours();
+      if (id === "trial") byId("route").textContent = "";
+      else byId("route").textContent += "。滚动完成后切回工具，选择实际落点并记录。";
+    });
+  });
 }
+byId("trial-save").onclick = () => command("record", {end: selected}, result => {
+  clearNavigation(result.message);
+  const trial = result.trial_result;
+  if (!trial) return;
+  const signed = value => value > 0 ? `+${value}` : String(value);
+  const rows = [node("strong", `实际落点第 ${trial.actual_column} 列`),
+    node("span", `原始估计第 ${trial.estimated_column} 列，误差 ${signed(trial.error)} 列`)];
+  if (trial.frame_error) rows.push(node("strong", trial.frame_error));
+  if (trial.measured_fps) rows.push(node("span", `滚动期间平均提交 ${trial.measured_fps} FPS，共 ${trial.frame_count} 个帧间隔`));
+  const live = trial.live_dynamic;
+  if (live?.pause_column != null && live.pause_column !== live.column) {
+    rows.push(node("span", `切出游戏时暂估第 ${live.pause_column} 列，尾帧到达后校正到第 ${live.column} 列`));
+  }
+  if (live && !live.matches_replay) {
+    rows.push(node("strong", `实时校正到第 ${live.column} 列，与回放不一致。下方动态补偿使用完整帧数据。`));
+  }
+  if (trial.input_queue) {
+    const queue = trial.input_queue;
+    rows.push(node("span", `滚轮排队延迟中位数 ${queue.p50_ms} ms，最长 ${queue.max_ms} ms`));
+  }
+  for (const [key, label] of [
+    ["compensated", `固定补偿（${trial.auto_fixed ? "实测均值 " : ""}${trial.effective_fps} FPS）`],
+    ["dynamic", "动态补偿"], ["merged", "逐帧合并"],
+  ]) {
+    const error = trial[key + "_error"];
+    if (error == null) continue;
+    const gain = Math.abs(trial.error) - Math.abs(error);
+    const row = node("div", undefined, "trial-result");
+    row.append(node("strong", label), node("span", `第 ${trial[key + "_column"]} 列，误差 ${signed(error)} 列`));
+    if (!trial.boundary) row.append(node("span", gain === 0 ? "绝对误差不变" :
+      `绝对误差${gain > 0 ? "减少" : "增加"} ${Math.abs(gain)} 列`));
+    rows.push(row);
+  }
+  byId("route").replaceChildren(...rows, node("span", result.message));
+});
+byId("trial-cancel").onclick = () => command("stop", {}, () => clearNavigation("已放弃实验，未保存日志。"));
+byId("suggest-fps").onclick = () => command("suggest_fps", {}, ({suggestions}) => {
+  const list = byId("fps-suggestions");
+  list.replaceChildren(node("p", suggestions.length ?
+    "按标注帧率或实测均值和滚轮模式分组。选择一组填入补偿帧率中位数。" :
+    "未找到可用记录。请自动采集或手动标注帧率，完成单向快速滚动实验，避免触及边界。"));
+  const modes = {ratchet: "刻度", free: "自由滚动", unknown: "模式未知", other: "其他模式"};
+  for (const item of suggestions) {
+    const row = node("div", undefined, "ui-action-row");
+    const choose = node("button", `填入 ${item.effective_fps} FPS`, "border ui-action compact");
+    choose.onclick = () => {
+      byId("effective-fps").value = item.effective_fps;
+      byId("effective-fps").focus();
+    };
+    row.append(choose, node("span", `${item.fps} FPS（${modes[item.mode]}）`),
+      node("span", `${item.count} 次实验，估算范围 ${item.low}–${item.high} FPS`));
+    list.append(row);
+  }
+});
 byId("record").addEventListener("click", () => command("record", {end: selected}, () => {
   clearNavigation("已保存测量记录。");
 }));
@@ -677,6 +778,7 @@ function showTab(id) {
     tab.setAttribute("aria-pressed", String(active));
     byId(tab.dataset.tab).hidden = !active;
   }
+  updateControls();
 }
 for (const tab of tabs) {
   tab.onclick = () => showTab(tab.dataset.tab);

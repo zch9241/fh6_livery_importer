@@ -5,6 +5,15 @@ Its MIT license is in [LICENSE.beercss](material_ui/LICENSE.beercss).
 The same distribution includes [Google Material Symbols](https://developers.google.com/fonts/docs/material_symbols) font files.
 Copyright 2026 Google LLC. See the [Apache License 2.0](material_ui/LICENSE.material-symbols-apache).
 
+## Optional frame collector for wheel navigation
+
+Wheel navigation and the optional trial can run a separately installed [PresentMon 2.6.1](https://github.com/GameTechDev/PresentMon/tree/v2.6.1)
+console. The optional [local build script](scripts/build_trial_presentmon.py) uses
+[PresentMon under the MIT license](https://github.com/GameTechDev/PresentMon/blob/v2.6.1/LICENSE.txt)
+and [cereal 1.3.2 under the BSD 3-Clause license](https://github.com/USCiLab/cereal/blob/v1.3.2/LICENSE).
+The local build changes console wakeups and ETW buffering for the importer's capture sessions.
+The importer does not bundle either collector executable.
+
 ## FH6 car names
 
 The default car-name lookup reads the FH6 section of the [FH6 Livery Viewer car table](https://fastly.jsdelivr.net/gh/hx-zh/fh6-livery-viewer@main/cars.json).

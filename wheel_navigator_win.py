@@ -70,6 +70,7 @@ class WindowsWheel:
         self.cached_game = False
         self.reported_game = None
         self.events: SimpleQueue[WheelEvent] = SimpleQueue()
+        self.wake: Event | None = None
         self.error: Exception | None = None
         self.ready = Event()
         self.thread = Thread(target=self.run, name="FH6 wheel input", daemon=True)
@@ -189,6 +190,9 @@ class WindowsWheel:
         if in_game != self.reported_game or delta:
             self.reported_game = in_game
             self.events.put(WheelEvent(monotonic(), in_game, delta))
+            wake = self.wake
+            if wake is not None:
+                wake.set()
 
     def pending_events(self):
         while True:
@@ -246,6 +250,8 @@ def keep_window_unfocused(toplevel, *, position: tuple[int, int] | None = None) 
     set_position = win_function(user, "SetWindowPos", wt.BOOL, hwnd_type, hwnd_type, ct.c_int, ct.c_int,
                                 ct.c_int, ct.c_int, wt.UINT)
     style = get_style(hwnd, -20)  # GWL_EXSTYLE
+    if style & 0x00080000:  # WS_EX_LAYERED (Tk alpha overlay)
+        style |= 0x00000020  # WS_EX_TRANSPARENT: pass pointer input through
     set_style(hwnd, -20, style | 0x08000000)  # WS_EX_NOACTIVATE
     x, y = position if position is not None else (0, 0)
     flags = 0x0031 if position is not None else 0x0033  # FRAMECHANGED, NOACTIVATE, NOSIZE, optional NOMOVE

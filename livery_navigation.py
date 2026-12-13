@@ -60,8 +60,12 @@ class ProcessEntry(ctypes.Structure):
 
 
 def game_running() -> bool:
+    return game_pid() is not None
+
+
+def game_pid() -> int | None:
     if os.name != "nt":
-        return False
+        return None
     kernel = ctypes.WinDLL("kernel32", use_last_error=True)
     snapshot = win_function(kernel, "CreateToolhelp32Snapshot", wintypes.HANDLE, wintypes.DWORD, wintypes.DWORD)
     arguments = (wintypes.HANDLE, ctypes.POINTER(ProcessEntry))
@@ -79,9 +83,9 @@ def game_running() -> bool:
             if not advance(processes, ctypes.byref(entry)):
                 code = ctypes.get_last_error()
                 if code == 18:  # ERROR_NO_MORE_FILES
-                    return False
+                    return None
                 raise ctypes.WinError(code)
-        return True
+        return entry.pid
     finally:
         close(processes)
 

@@ -30,13 +30,13 @@ body .navigator-status button.ui-action { color: inherit; }
 
 .workspace {
   display: grid;
-  grid-template-columns: clamp(15rem, 25vw, 20rem) minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.35fr) minmax(21rem, 1fr);
   align-items: start;
   gap: var(--ui-space-4);
   margin-block-start: var(--ui-space-4);
 }
 .nav-pad { padding: var(--ui-space-4); }
-.filters { display: grid; gap: var(--ui-space-2); margin-block: var(--ui-space-3); }
+.filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: var(--ui-space-2); margin-block: var(--ui-space-3); }
 .condition { display: grid; align-items: center; grid-template-columns: 7rem minmax(0, 1fr); gap: var(--ui-space-2); }
 .condition .field { block-size: var(--ui-control-height-compact); }
 body .field-picker.ui-action { justify-content: space-between; gap: var(--ui-space-1); padding-inline: var(--ui-space-2); }
@@ -71,7 +71,15 @@ body .field-menu > button[aria-checked="true"] { background: var(--primary-conta
   color: var(--on-surface-variant);
   font-size: var(--ui-text-caption);
 }
-.results { max-block-size: min(25rem, 52dvh); overflow-y: auto; scrollbar-width: thin; }
+.results {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 16rem), 1fr));
+  gap: var(--ui-space-1);
+  max-block-size: max(19rem, 100dvh - 28rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.results .ui-empty { grid-column: 1 / -1; }
 .result {
   display: grid;
   align-items: center;
@@ -96,6 +104,12 @@ body .result > .select-entry {
 }
 .result :is(strong, small) { display: block; overflow-wrap: anywhere; }
 .result small { color: var(--on-surface-variant); font-size: var(--ui-text-caption); }
+#results .select-entry :is(strong, small), #selection {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+#results .select-entry { height: auto; line-height: 1.45; }
 .result .select-entry::before, button:is(.thumb, .cover)::before { display: none; }
 .result :focus-visible { outline-offset: -2px; }
 .thumb, .cover, #hover-image img, #full-image { background: white; }
@@ -123,8 +137,39 @@ body.navigator-shell :is(.thumb, .cover) > img {
   border-radius: 0;
   object-fit: contain;
 }
-.right { min-inline-size: 0; display: grid; gap: var(--ui-space-4); }
+.right { min-inline-size: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--ui-space-4); }
+.gallery-head { margin-block-end: var(--ui-space-3); }
+#selection { flex: 1 1 8rem; min-inline-size: 0; }
 .neighbour-panel { overflow: hidden; }
+.neighbour-panel summary { cursor: pointer; font-weight: 600; color: var(--primary); }
+.trial-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 8rem), 1fr));
+  gap: var(--ui-space-2);
+  margin-block: var(--ui-space-3);
+}
+.trial-fields label { display: grid; gap: var(--ui-space-1); font-size: var(--ui-text-caption); }
+#experiment > .ui-action-row { margin-block-start: var(--ui-space-2); }
+.trial-result {
+  display: flex;
+  gap: var(--ui-space-2);
+  align-items: baseline;
+  flex-wrap: wrap;
+  padding-block: var(--ui-space-2);
+  border-block-start: 1px solid var(--outline-variant);
+  font-variant-numeric: tabular-nums;
+}
+.trial-fields :is(input, select) {
+  appearance: auto;
+  inline-size: 100%;
+  min-inline-size: 0;
+  height: var(--ui-control-height-compact);
+  padding-inline: var(--ui-space-2);
+  border: 1px solid var(--outline);
+  border-radius: var(--ui-radius-field);
+  background: var(--surface);
+  color: var(--on-surface);
+}
 
 .game { background: #282532; padding: 13px 0 16px; color: #fff; }
 .game-title { margin: 0 15px 9px; font-weight: 750; font-size: 16px; display: flex; align-items: center; gap: 8px; }
@@ -157,7 +202,7 @@ body.navigator-shell :is(.thumb, .cover) > img {
 
 .navgrid {
   display: grid;
-  grid-template-columns: minmax(0, 1.4fr) minmax(13rem, .6fr);
+  grid-template-columns: minmax(0, 1fr);
   align-items: start;
   gap: var(--ui-space-4);
   margin-block-start: var(--ui-space-3);
@@ -183,6 +228,7 @@ body.navigator-shell :is(.thumb, .cover) > img {
   overflow-wrap: anywhere;
 }
 .readout strong { font-size: var(--ui-text-card); }
+.readout[hidden] { display: none; }
 .readout small, #overlay-text { color: var(--on-surface-variant); font-size: var(--ui-text-caption); }
 #overlay-text { display: grid; gap: var(--ui-space-1); }
 .measure-scroll { overflow: auto; }
@@ -244,7 +290,6 @@ body #image-dialog { --ui-dialog-width: min(60rem, 120vh); padding: 0; }
   .profile { flex-basis: 118px; }
 }
 @media (max-width: 62rem) {
-  .navgrid { grid-template-columns: minmax(0, 1fr); }
   .nav-pad { padding: var(--ui-space-3); }
 }
 @media (max-width: 43rem) {

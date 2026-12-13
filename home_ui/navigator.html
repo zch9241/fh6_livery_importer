@@ -70,23 +70,16 @@
       <div class="results" id="results" aria-label="搜索结果"></div>
     </section>
     <div class="right">
-      <section class="ui-panel neighbour-panel" aria-labelledby="gallery-title">
-        <div class="gallery-head nav-pad">
-          <div><h2 id="gallery-title">邻近涂装</h2><p class="hint" id="gallery-hint">选择涂装后，可对照游戏中的两排位置。</p></div>
+      <section class="ui-panel nav-pad" aria-label="定位操作">
+        <div class="gallery-head">
+          <strong id="selection">请从搜索结果中选择涂装</strong>
           <span class="ui-badge" id="place" data-tone="active" hidden></span>
         </div>
-        <div class="game">
-          <div class="game-title">我的设计 <span>邻近预览</span></div>
-          <div class="game-scroll" id="viewport" tabindex="0" aria-label="左右滚动查看邻近列">
-            <div class="game-grid" id="neighbours"><p class="ui-empty">等待载入存档</p></div>
-          </div>
-        </div>
-      </section>
-      <section class="ui-panel nav-pad" aria-label="定位操作">
         <div class="navigator-tabs ui-action-row" role="group" aria-label="定位器功能">
           <button class="border ui-action compact" data-tab="navigation" aria-controls="navigation" aria-pressed="true">导航</button>
           <button class="border ui-action compact" data-tab="calibration" aria-controls="calibration" aria-pressed="false">校准</button>
           <button class="border ui-action compact" data-tab="records" aria-controls="records" aria-pressed="false">测量记录</button>
+          <button class="border ui-action compact" data-tab="experiment" aria-controls="experiment" aria-pressed="false">偏差实验</button>
         </div>
         <div class="navgrid">
           <div>
@@ -100,7 +93,7 @@
               <div class="step ui-action-row">
                 <strong>途中</strong>
                 <button class="border ui-action compact" id="confirm" aria-keyshortcuts="F1" data-tooltip="在游戏中跳到末列后确认。">确认已到末列 <kbd>F1</kbd></button>
-                <button class="border ui-action compact" id="reset" aria-keyshortcuts="F2">重置导航 <kbd>F2</kbd></button>
+                <button class="border ui-action compact" id="reset" aria-keyshortcuts="F2">重新定位 <kbd>F2</kbd></button>
                 <button class="border ui-action compact" id="stop" aria-keyshortcuts="F3" data-tooltip="清除起点并结束定位。">结束定位 <kbd>F3</kbd></button>
               </div>
             </div>
@@ -117,6 +110,41 @@
                 <button class="border ui-action compact" id="reset-calibration" aria-haspopup="dialog">重置校准</button>
               </div>
               <div class="guide-line" id="calibration-status" role="status"></div>
+            </div>
+            <div id="experiment" hidden>
+              <p class="hint">选中列表中段的起点。开始实验后切回游戏，等浮窗显示帧率再滚动。等动画结束后切回工具，选中实际落点并记录。</p>
+              <div class="trial-fields">
+                <label>滚动方式<select id="trial-condition">
+                  <option value="slow">慢速</option><option value="medium">中速</option><option value="fast">快速</option>
+                  <option value="burst">短突发</option><option value="sustained">持续快速</option><option value="reverse">反向滚动</option>
+                </select></label>
+                <label>滚轮模式<select id="trial-mode">
+                  <option value="unknown">未知</option><option value="ratchet">刻度</option>
+                  <option value="free">自由滚动</option><option value="other">其他</option>
+                </select></label>
+                <label>帧时间<select id="trial-frames">
+                  <option value="auto">自动采集</option><option value="off">不采集</option>
+                </select></label>
+              </div>
+              <p class="hint" id="frame-hint">浮窗实时估计动态补偿列号，下一帧到达后校正。PresentMon 最多采集 120 秒，仅在本机记录。采集失败仍可记录滚轮。</p>
+              <details class="sources" id="trial-manual">
+                <summary>手动标注与固定补偿（可选）</summary>
+                <div class="trial-fields">
+                  <label>标注帧率<input type="number" min="1" id="trial-fps" placeholder="FPS"></label>
+                  <label>固定补偿帧率<input id="effective-fps" type="number" min="1" max="1000" placeholder="FPS"></label>
+                </div>
+                <p class="hint">固定补偿留空时使用滚动期间的平均提交帧率。没有帧数据时跳过这项对照。</p>
+                <div class="ui-action-row">
+                  <button class="border ui-action compact" id="suggest-fps">从实验估算</button>
+                </div>
+                <div class="guide-line" id="fps-suggestions" aria-live="polite"></div>
+              </details>
+              <div class="ui-action-row">
+                <button class="primary ui-action compact" id="trial">开始实验</button>
+                <button class="border ui-action compact" id="trial-save">记录所选落点</button>
+                <button class="border ui-action compact" id="trial-cancel">放弃实验</button>
+              </div>
+              <div class="guide-line" id="trial-hint" role="status"></div>
             </div>
             <div id="records" hidden>
               <p class="ui-empty" id="records-empty">暂无测量记录</p>
@@ -136,6 +164,15 @@
           </div>
         </div>
       </section>
+      <details class="ui-panel neighbour-panel" id="neighbour-panel">
+        <summary class="nav-pad">邻近涂装</summary>
+        <div class="game">
+          <div class="game-title">我的设计 <span>亮色边框标出正在查看的涂装</span></div>
+          <div class="game-scroll" id="viewport" tabindex="0" aria-label="左右滚动查看邻近列">
+            <div class="game-grid" id="neighbours"><p class="ui-empty">等待载入存档</p></div>
+          </div>
+        </div>
+      </details>
     </div>
   </div>
 </main>

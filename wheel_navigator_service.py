@@ -18,6 +18,7 @@ from livery_paths import SaveLocation, app_data_root, check_path, locked_manifes
 from livery_positions import game_order_revision
 from livery_settings import SettingsStore, select_save
 from wheel_navigator_model import WHEEL_DELTA, Calibration, Catalogue, Livery, Measurement
+from wheel_trial import suggestions
 
 
 def records_path() -> Path:
@@ -156,10 +157,11 @@ def overlay_command(action: str, **values) -> dict:
 
 
 def start_overlay(location: SaveLocation, backup: Path, revision: str, start: dict, target: dict,
-                  columns: int, *, from_first: bool, capture: str = "", completion: dict | None = None) -> dict:
+                  columns: int, *, from_first: bool, capture: str = "", completion: dict | None = None,
+                  trial: dict | None = None) -> dict:
     return overlay_command("start", save=str(location.path), save_copy=location.is_copy, backup=str(backup),
                            revision=revision, start=start, target=target, columns=columns,
-                           from_first=from_first, capture=capture, completion=completion)
+                           from_first=from_first, capture=capture, completion=completion, trial=trial)
 
 
 class NavigatorPage:
@@ -224,6 +226,9 @@ class NavigatorPage:
             if page not in self.pages:
                 raise ValueError("此定位页面已过期，请重新选择存档。")
             location, catalogue = self.pages[page]
+            if action == "suggest_fps":
+                calibration = read_calibration(records_path())[2]
+                return {"suggestions": suggestions(app_data_root() / "wheel-navigator" / "trials", calibration)}
             if action == "refresh":
                 return self.load(page, location, settings)
             if action == "search":
@@ -240,10 +245,11 @@ class NavigatorPage:
             if action == "record":
                 end = catalogue.entries[data["end"]]
                 return overlay_command("record", session=data["session"], revision=revision, end=entry_view(end))
-            if action in ("start", "direction", "wheel"):
+            if action in ("start", "direction", "wheel", "trial"):
                 first = action == "start" and data.get("from_first") is True
                 start = catalogue.positions[1, 1] if first else catalogue.entries[data["start"]]
                 target = catalogue.entries[data["target"]] if action == "start" else start
                 return start_overlay(location, settings.backup_root, revision, entry_view(start), entry_view(target),
-                                     catalogue.columns, from_first=first, capture=action if action != "start" else "")
+                                     catalogue.columns, from_first=first, capture=action if action != "start" else "",
+                                     trial=data.get("trial") if action == "trial" else None)
         raise ValueError("定位操作无效。")

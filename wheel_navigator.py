@@ -14,8 +14,9 @@ from tkinter import filedialog, messagebox, ttk
 from livery_metadata import read_bounded, replace_bytes
 from livery_paths import app_data_root
 from livery_settings import Settings, SettingsStore, select_save
+from wheel_dynamic import DynamicNavigation
 from wheel_navigator_model import (
-    WHEEL_DELTA, Calibration, Capture, Catalogue, Livery, Measurement, Navigation, rounded, sign,
+    WHEEL_DELTA, Calibration, Capture, Catalogue, Livery, Measurement, rounded, sign,
     use_end_route,
 )
 from wheel_navigator_service import account_for
@@ -61,7 +62,7 @@ class WheelNavigator:
         self.account = None
         self.start_entry: Livery | None = None
         self.target: Livery | None = None
-        self.nav: Navigation | None = None
+        self.nav: DynamicNavigation | None = None
         self.capture: Capture | None = None
         self.allow_end_route = False
         self.waiting_end = False
@@ -293,7 +294,7 @@ class WheelNavigator:
         self.target = selected
         self.show_preview(selected)
         if self.allow_end_route and use_end_route(selected.column, self.catalogue.columns):
-            self.nav = None
+            self.stop_navigation()
             self.waiting_end = True
             self.notice.set(f"{JUMP_MESSAGE}。到达后切回工具并点「确认已到末列」。")
             self.show_status()
@@ -380,16 +381,23 @@ class WheelNavigator:
         self.show_status()
 
     def start_navigation(self, entry):
+        self.stop_navigation()
         self.capture = None
         self.waiting_end = False
-        self.nav = Navigation(entry, self.catalogue.columns, self.calibration)
+        self.nav = DynamicNavigation(entry, self.catalogue.columns, self.calibration)
         self.session_started_at = monotonic()
         self.notice.set(f"起点已设为第 {entry.column} 列。请切回 FH6，{MOUSE_GUIDANCE}。"
                         "换菜单或用键盘、手柄移动列表后请重新确认当前列。")
         self.show_status()
 
+    def stop_navigation(self):
+        if self.nav:
+            self.nav.close()
+            self.nav = None
+
     def clear_navigation(self):
-        self.start_entry = self.target = self.nav = None
+        self.stop_navigation()
+        self.start_entry = self.target = None
         self.allow_end_route = False
         self.waiting_end = False
 
@@ -521,16 +529,25 @@ class WheelNavigator:
             if session is None or event.received_at < self.session_started_at:
                 continue
             previous = session.state
-            session.focus_changed(event.in_game)
+            if isinstance(session, DynamicNavigation):
+                session.receive(event)
+            else:
+                session.focus_changed(event.in_game)
+                session.add(event.delta)
             changed |= session.state != previous
             if event.delta and session.state == "active":
-                session.add(event.delta)
                 changed = True
+        if self.nav:
+            before = self.nav.position, self.nav.dynamic
+            self.nav.refresh_live()
+            changed |= before != (self.nav.position, self.nav.dynamic)
         if self.wheel.error is not None:
             self.input_error = f"Windows 滚轮监听已停止：{self.wheel.error}"
             self.notice.set(self.input_error)
             if session is not None:
                 session.pause()
+            if self.nav:
+                self.nav.close()
             self.show_status()
             return
         if changed:
@@ -579,6 +596,8 @@ class WheelNavigator:
             direction = sign(remaining)
             hint = DIRECTION_LABEL[direction] if direction else f"核对{target.position_label}缩略图"
             if ratio is not None:
+                if run.state == "active":
+                    state = "动态补偿" if run.dynamic else "原始计数"
                 compact = f"{state} · 估计第 {rounded(run.position)} 列\n{hint}"
                 if direction:
                     wheel = "向下滚" if direction == down else "向上滚"
@@ -601,6 +620,7 @@ class WheelNavigator:
 
     def close(self):
         try:
+            self.stop_navigation()
             if self.wheel:
                 self.wheel.close()
         finally:
@@ -626,6 +646,7 @@ def main():
     try:
         root.mainloop()
     finally:
+        navigator.stop_navigation()
         if navigator.wheel:
             navigator.wheel.close()
 
