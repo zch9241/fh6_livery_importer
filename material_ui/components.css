@@ -85,6 +85,67 @@ body button.ui-action.border[aria-pressed="true"] {
   background-color: var(--error-container);
 }
 
+.generation-filter {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--ui-space-1) var(--ui-space-2);
+  color: var(--on-surface-variant);
+  font-size: var(--ui-text-caption);
+}
+.generation-filter .field { flex: 1 1 10.5rem; }
+body .generation-filter .field, body .generation-filter .field.border > select {
+  min-inline-size: 0;
+  min-block-size: 0;
+  block-size: var(--ui-control-height-compact);
+}
+body .generation-filter .field.border > select { font-size: var(--ui-text-body); }
+.generation-filter select:disabled { opacity: .65; cursor: wait; }
+.livery-summary {
+  display: grid;
+  min-inline-size: 0;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--ui-space-1);
+  color: var(--on-surface-variant);
+  font-size: var(--ui-text-body);
+  line-height: 1.4;
+}
+.livery-heading, .livery-line, .livery-stats, .livery-generation {
+  display: flex;
+  align-items: center;
+  gap: var(--ui-space-2);
+  min-inline-size: 0;
+}
+.livery-heading { justify-content: space-between; }
+.livery-heading > .ui-badge { flex: none; }
+.livery-heading .livery-title {
+  color: var(--on-surface);
+  margin: 0;
+  font-size: var(--ui-text-card);
+  font-weight: 650;
+  line-height: 1.4;
+}
+.livery-title, .livery-line > span[title] {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.livery-summary .ui-icon, .livery-generation .ui-icon { font-size: 1rem; }
+.livery-stats {
+  flex-wrap: wrap;
+  gap: var(--ui-space-4);
+  font-size: var(--ui-text-caption);
+  font-variant-numeric: tabular-nums;
+}
+.livery-author-warning { color: var(--warning); }
+.livery-generation {
+  color: var(--on-surface-variant);
+  font-size: var(--ui-text-caption);
+  font-weight: 600;
+}
+.livery-generation:empty { display: none; }
+.livery-generation[data-status="possible"] { color: var(--primary); }
+
 .ui-notice {
   padding: var(--ui-space-3) var(--ui-space-4);
   border-radius: var(--ui-radius-field);

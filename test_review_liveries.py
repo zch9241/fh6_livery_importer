@@ -789,6 +789,34 @@ class ReviewTests(unittest.TestCase):
             self.assertEqual(item["status"], "invalid_stage")
             self.assertEqual(decoder.call_count, 3)
 
+    def test_generation_is_informational_and_versioned(self):
+        records = [vinyl_record(101, bgra=i.to_bytes(4, "little")) for i in range(300)]
+        self.add_download("generated.zip", self.first_target, {
+            **self.first, "C_livery": make_livery([vinyl_group(records)]),
+        })
+        write_livery(self.save / self.second_target, self.second)
+        review = self.review_batch()
+        item, = review.update({"action": "complete_batch"})["candidates"]
+        self.assertEqual(item["status"], "review")
+        self.assertEqual(item["card"]["generation"]["status"], "possible")
+        self.assertEqual(item["comparisons"][0]["card"]["generation"]["status"], "unknown")
+        with patch("livery_generation.PARSER_VERSION", 93):
+            report = review.update({"action": "approve", "candidate_id": item["id"]})
+            self.assertEqual(report["candidates"][0]["card"]["generation"]["parser_version"], 93)
+            self.assertEqual(len(report["pending_import"]), 1)
+            self.assertNotIn("generation", report["pending_import"][0])
+        self.assertNotIn("generation", review.report_path.read_text(encoding="utf-8"))
+
+    def test_generation_survives_fingerprint_eviction(self):
+        data = make_livery([vinyl_group([vinyl_record(101)])])
+        self.add_download("one.zip", self.first_target, {**self.first, "C_livery": data})
+        review = self.review_batch()
+        with patch("review_liveries.VINYL_CACHE_ENTRIES", 0):
+            initial = review.update()
+            self.assertFalse(review.vinyl_cache.entries)
+            with patch("livery_generation.GenerationInput.analyze", side_effect=AssertionError("duplicate scan")):
+                self.assertEqual(review.update(), initial)
+
     def test_refresh_reuses_symmetric_scores_and_only_persists_review_state_changes(self):
         shared, extra = map(vinyl_record, (101, 102))
         self.add_download("v1.zip", self.first_target, {**self.first, "C_livery": make_livery([vinyl_group([shared])])})

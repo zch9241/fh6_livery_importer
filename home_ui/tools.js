@@ -94,6 +94,7 @@ async function loadSavedLiveries(outcome = "", failed = false) {
     }
     message("author-status", currentMessage, Boolean(result.error) || (failed && !result.recovery));
     renderLiveries(selection);
+    scanGeneration(result.rows, inputs, request);
   } catch (error) {
     if (request !== authorView.request) return;
     authorView.data = null;
@@ -115,6 +116,37 @@ async function loadSavedLiveries(outcome = "", failed = false) {
       submit.disabled = false;
       panel.inert = state.running;
     }
+  }
+}
+
+async function scanGeneration(rows, inputs, request) {
+  const status = byId("author-detection");
+  const filter = byId("author-generation");
+  const pending = rows.filter(row => !row.generation && row.body_sha256);
+  status.replaceChildren();
+  // Keep the selection and keyboard focus stable while badges fill in.
+  filter.disabled = pending.length > 0;
+  try {
+    for (let i = 0; i < pending.length; i += 24) {
+      status.textContent = `正在分析纹饰… 已处理 ${i} 份，共 ${pending.length} 份`;
+      const batch = pending.slice(i, i + 24);
+      const targets = batch.map(({id, body_sha256}) => ({id, body_sha256}));
+      const {results} = await api("author/generation", {...inputs, targets});
+      if (request !== authorView.request) return;
+      for (const row of batch) {
+        row.generation = results[row.id];
+        const badge = authorView.badges.get(row);
+        if (badge) badge.replaceWith(MaterialUI.generationBadge(row.generation));
+      }
+    }
+    filter.disabled = false;
+    if (pending.length && filter.value) renderLiveries();
+    status.replaceChildren();
+  } catch (error) {
+    if (request !== authorView.request) return;
+    filter.disabled = false;
+    status.replaceChildren(MaterialUI.errorNotice("纹饰分析中断", error),
+      toolButton("重试", null, () => scanGeneration(rows, inputs, request)));
   }
 }
 
@@ -157,12 +189,25 @@ function rowIssues(row) {
   return [...new Set([...row.author_issues, ...MaterialUI.authorIssues(row.diagnostics)])];
 }
 
+function matchesIssue(row, issue) {
+  const d = row.diagnostics;
+  if (!issue) return rowIssues(row).length > 0;
+  if (issue === "name") return d?.name_missing;
+  if (issue === "different") return d?.same === false;
+  if (issue === "unreadable" && row.read_error) return true;
+  return d?.header === issue || d?.body === issue;
+}
+
 function renderLiveries(selection = authorView.selected?.id) {
   if (!authorView.data) return;
   const query = byId("author-filter").value.trim().toLocaleLowerCase();
   const errorsOnly = byId("author-errors-only").checked;
+  const issue = byId("author-issue").value;
+  const generation = byId("author-generation").value;
+  byId("author-issue-field").hidden = !errorsOnly;
   const rows = authorView.data.rows.filter(row =>
-    (!errorsOnly || rowIssues(row).length) && [row.name, row.car, row.carid, row.author, row.directory]
+    (!errorsOnly || matchesIssue(row, issue)) && (!generation || row.generation?.status === generation)
+    && [row.name, row.car, row.carid, row.author, row.directory]
       .some(value => String(value ?? "").toLocaleLowerCase().includes(query)));
   const total = Math.max(1, Math.ceil(rows.length / pageSize));
   authorView.page = Math.max(0, Math.min(authorView.page, total - 1));
@@ -178,6 +223,8 @@ function renderLiveries(selection = authorView.selected?.id) {
   byId("author-next").disabled = authorView.page + 1 === total;
   const list = byId("author-rows");
   list.replaceChildren();
+  authorView.badges = new Map();
+  const inputs = authorInputs();
   for (const row of visible) {
     const item = node("li", undefined, "tool-row");
     const caption = node("label", undefined, "tool-choice");
@@ -187,22 +234,38 @@ function renderLiveries(selection = authorView.selected?.id) {
     radio.disabled = !row.id;
     radio.checked = row.id && row.id === authorView.selected?.id;
     radio.addEventListener("change", () => selectLivery(row));
-    const copy = node("span");
+    const copy = MaterialUI.liverySummary(row, {
+      name: liveryLabel(row.name), model: carLabel(row), author: authorLabel(row.author),
+    });
+    authorView.badges.set(row, copy.querySelector(".livery-generation"));
     const issues = rowIssues(row);
-    const authorStyle = issues.length ? "field-error" : "muted";
-    copy.append(node("strong", liveryLabel(row.name)), node("span", carLabel(row), "muted"),
-      node("span", `作者 ${authorLabel(row.author)}`, authorStyle));
-    if (row.game_date) copy.append(node("span", row.game_date, "muted"));
-    if (row.layers != null) copy.append(node("span", "纹饰 " + row.layers, "muted"));
     if (!row.id) copy.append(node("span", row.directory, "muted"));
-    caption.append(radio, copy);
+    caption.append(radio, rowThumbnail(row, inputs), copy);
     const view = toolButton("查看元数据", null, () => showLiveryMetadata(row, view));
     view.setAttribute("aria-haspopup", "dialog");
     view.disabled = !row.id;
     item.append(caption, view);
-    if (issues.length) item.append(MaterialUI.errorDetails("作者字段异常", issues.join("\n")));
+    if (issues.length === 1) item.append(node("span", issues[0], "field-error"));
+    else if (issues.length > 1) {
+      const reasons = MaterialUI.errorDetails(issues[0], issues.slice(1).join("\n"));
+      reasons.open = errorsOnly && Boolean(issue);
+      item.append(reasons);
+    }
     list.append(item);
   }
+}
+
+function rowThumbnail(row, inputs) {
+  const media = node("span", "无缩略图", "author-thumb");
+  if (!row.thumbnail) return media;
+  const image = node("img");
+  image.alt = "";
+  image.loading = "lazy";
+  image.decoding = "async";
+  image.addEventListener("error", () => { media.textContent = "缩略图加载失败"; }, {once: true});
+  image.src = "api/author/thumbnail?" + new URLSearchParams({...inputs, target: row.id});
+  media.replaceChildren(image);
+  return media;
 }
 
 function liveryThumbnail({save, save_copy, target}, name, error) {
@@ -796,6 +859,8 @@ function clearAuthorSave() {
   authorView.request += 1;
   authorView.session = null;
   authorView.data = null;
+  authorView.badges?.clear();
+  byId("author-generation").value = "";
   authorView.page = 0;
   selectLivery(null);
   byId("author-list-panel").hidden = true;
@@ -837,11 +902,13 @@ byId("author-form").addEventListener("submit", event => {
   event.preventDefault();
   readAuthorSave();
 });
-for (const filter of ["author-filter", "author-errors-only"]) {
-  byId(filter).addEventListener("input", () => {
-    authorView.page = 0;
-    renderLiveries();
-  });
+function filterLiveries() {
+  authorView.page = 0;
+  renderLiveries();
+}
+byId("author-filters").append(MaterialUI.generationFilter("author-generation", filterLiveries));
+for (const filter of ["author-filter", "author-errors-only", "author-issue"]) {
+  byId(filter).addEventListener("input", filterLiveries);
 }
 byId("author-prev").addEventListener("click", () => { authorView.page -= 1; renderLiveries(); });
 byId("author-next").addEventListener("click", () => { authorView.page += 1; renderLiveries(); });

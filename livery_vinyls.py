@@ -7,6 +7,8 @@ import zlib
 from collections import Counter
 from dataclasses import dataclass
 
+from livery_generation import GenerationInput, Shape
+
 
 MAX_LIVERY_BYTES = 16 * 1024 * 1024
 FH6_ARTWORK_OFFSET = 0x33
@@ -73,7 +75,7 @@ class LiveryPayload:
                       custom_paint=any(data[i + 9] or data[i + 14] for i in range(start + 10, panels, 27)))
         return result
 
-    def read_vinyls(self) -> Vinyls:
+    def read_vinyls(self, generation: GenerationInput | None = None, *, fingerprints: bool = True) -> Vinyls:
         offset = FH6_ARTWORK_OFFSET
         data = self.data
         if data[offset:offset + 4] != b"gyvl":
@@ -81,7 +83,12 @@ class LiveryPayload:
         end = offset + struct.unpack_from("<I", data, offset - 4)[0]
         if end < offset + 4 or data[end:end + 4] != b"yrvl":
             raise ValueError("C_livery 纹饰区长度无效")
-        return ArtworkReader(data[offset + 4:end]).read()
+        return ArtworkReader(data[offset + 4:end], generation, fingerprints).read()
+
+    def analyze(self, *, fingerprints: bool) -> tuple[Vinyls, dict]:
+        generation = GenerationInput()
+        vinyls = self.read_vinyls(generation, fingerprints=fingerprints)
+        return vinyls, generation.analyze(vinyls.total)
 
 
 def read_livery_payload(data: bytes, carid: int) -> LiveryPayload:
@@ -127,8 +134,11 @@ def verify_livery_author(original: bytes, updated: bytes, carid: int, identity: 
 
 
 class ArtworkReader:
-    def __init__(self, data: bytes):
+    def __init__(self, data: bytes, generation: GenerationInput | None = None, fingerprints: bool = True):
         self.data = data
+        self.generation = generation
+        self.fingerprints = fingerprints
+        self.total = 0
         self.layers: list[bytes] = []
         self.steps = len(data)
         self.groups = self.masks = self.logos = 0
@@ -136,12 +146,16 @@ class ArtworkReader:
     def read(self) -> Vinyls:
         offset = 0
         for surface in range(FH6_SURFACE_COUNT):
-            offset = self.group(offset, surface, (0.0, 0.0, 1.0, 1.0), 0)
+            bare = [] if self.generation is not None else None
+            offset = self.group(offset, surface, (0.0, 0.0, 1.0, 1.0), 0, False, bare)
+            if self.generation is not None and bare:
+                self.generation.bare.append((surface, None, bare))
         if offset != len(self.data):
             raise ValueError("纹饰区包含未识别的尾部数据")
-        return Vinyls(Counter(self.layers), len(self.layers), self.groups, self.masks, self.logos)
+        return Vinyls(Counter(self.layers), self.total, self.groups, self.masks, self.logos)
 
-    def group(self, start: int, surface: int, parent: GroupTransform, depth: int, masked=False) -> int:
+    def group(self, start: int, surface: int, parent: GroupTransform, depth: int,
+              masked: bool, shapes: list[Shape] | None) -> int:
         self.steps -= 1
         if depth > 64 or self.steps < 0 or start + 23 > len(self.data):
             raise ValueError(f"纹饰分组长度无效，偏移 0x{start:X}")
@@ -171,7 +185,8 @@ class ArtworkReader:
         px, py, psx, psy = parent
         # FH6 stores group rotation in descendant placements. The surface root is a panel frame.
         transform = (px + x * psx, py + y * psy, sx * psx, sy * psy) if depth else parent
-        checkpoint = len(self.layers)
+        checkpoint = self.total
+        shape_checkpoint = len(shapes) if shapes is not None else 0
         self.groups += int(depth > 0)
         masked = masked or bool(flags & 0x40)
         stats = self.groups, self.masks, self.logos
@@ -181,18 +196,29 @@ class ArtworkReader:
             try:
                 for child in range(count):
                     if bitmap[child // 8] & (1 << (child % 8)):
-                        cursor = self.group(cursor, surface, transform, depth + 1, masked)
+                        # A root slot is indivisible for detection, even with nested subgroups.
+                        if depth == 0 and self.generation is not None:
+                            nested = []
+                            cursor = self.group(cursor, surface, transform, depth + 1, masked, nested)
+                            if nested:
+                                self.generation.groups.append((surface, child, nested))
+                        else:
+                            cursor = self.group(cursor, surface, transform, depth + 1, masked, shapes)
                     else:
-                        cursor = self.shape(cursor, surface, transform, masked)
+                        cursor = self.shape(cursor, surface, transform, masked, shapes)
                 return cursor
             except ValueError:
+                self.total = checkpoint
                 del self.layers[checkpoint:]
+                if shapes is not None:
+                    del shapes[shape_checkpoint:]
                 self.groups, self.masks, self.logos = stats
                 if lead == leads[-1]:
                     raise
         raise AssertionError("No vinyl group frame attempted")
 
-    def shape(self, offset: int, surface: int, parent: GroupTransform, masked=False) -> int:
+    def shape(self, offset: int, surface: int, parent: GroupTransform,
+              masked: bool, shapes: list[Shape] | None) -> int:
         self.steps -= 1
         end = offset + 1 + PLACEMENT.size
         if self.steps < 0 or end > len(self.data) or self.data[offset] != 2:
@@ -210,8 +236,12 @@ class ArtworkReader:
         )
         if not all(-1e9 <= value <= 1e9 for value in placement):
             raise ValueError(f"纹饰图层坐标超出范围，偏移 0x{offset:X}")
-        rounded = (round(value, 4) or 0.0 for value in placement)
-        self.layers.append(FINGERPRINT.pack(surface, shape, *rounded, bgra, bool(mask)))
+        self.total += 1
+        if self.fingerprints:
+            rounded = (round(value, 4) or 0.0 for value in placement)
+            self.layers.append(FINGERPRINT.pack(surface, shape, *rounded, bgra, bool(mask)))
+        if shapes is not None and not (masked or mask) and GenerationInput.include(shape):
+            shapes.append(Shape(shape, bgra, placement[0], placement[1]))
         self.masks += int(masked or bool(mask))
         self.logos += int(bool(shape & 0x8000))
         return end

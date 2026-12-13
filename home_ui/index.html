@@ -117,11 +117,23 @@
                 <input id="author-filter" type="search" placeholder="涂装名称、车型、作者或目录">
               </div>
             </div>
-            <label class="check">
-              <input id="author-errors-only" type="checkbox"
-                     data-tooltip="筛选缺少显示名、身份缺失、前缀异常、两处身份不一致或读取失败的涂装">
-              仅显示作者字段异常
-            </label>
+            <div id="author-filters">
+              <label class="check">
+                <input id="author-errors-only" type="checkbox" aria-controls="author-issue-field">
+                仅显示作者字段异常
+              </label>
+              <div class="field border no-margin" id="author-issue-field" hidden>
+                <select id="author-issue" aria-label="作者异常原因">
+                  <option value="">全部异常</option>
+                  <option value="name">显示名为空</option>
+                  <option value="missing">身份字段为全零</option>
+                  <option value="unexpected">身份前缀异常</option>
+                  <option value="different">两处身份不一致</option>
+                  <option value="unreadable">读取异常</option>
+                </select>
+              </div>
+            </div>
+            <div id="author-detection" class="muted" role="status"></div>
             <p id="author-count" class="muted" role="status"></p>
             <ul id="author-rows" class="tool-list"></ul>
             <div id="author-pages" class="ui-action-row" hidden>

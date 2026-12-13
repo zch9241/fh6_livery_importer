@@ -121,6 +121,92 @@ const MaterialUI = (() => {
     return issues;
   }
 
+  const surfaces = ["前部", "后部", "车顶", "左侧", "右侧", "尾翼", "前风挡", "后风挡", "顶窗", "左窗", "右窗"];
+  const generationLabels = {possible: "可能由程序生成", clear: "未发现明显特征", unknown: "无法分析"};
+
+  function generationFeatures(result) {
+    if (result.reason === "mosaic") return result.scattered ? "特征：马赛克拼贴，颜色顺序分散" : "特征：马赛克拼贴";
+    if (result.reason === "scattered_order") return "特征：颜色顺序分散";
+    return "";
+  }
+
+  function generationFilter(id, onChange, value = "") {
+    const label = element("label", null, "generation-filter");
+    const field = element("span", null, "field border no-margin");
+    const select = element("select");
+    select.id = id;
+    for (const [key, text] of Object.entries({"": "全部涂装", ...generationLabels})) {
+      select.add(new Option(text, key));
+    }
+    select.value = value;
+    select.addEventListener("change", () => onChange(select.value));
+    field.append(select);
+    label.append(element("span", "生成检测（实验性）"), field);
+    return label;
+  }
+
+  function generationBadge(result) {
+    const badge = element("span", null, "livery-generation");
+    if (!result || result.status === "clear") return badge;
+    const possible = result.status === "possible";
+    badge.dataset.status = result.status;
+    badge.append(icon(possible ? "grid_view" : "help"), element("span", generationLabels[result.status]));
+    return withHelp(badge, possible ? generationFeatures(result) : result.error);
+  }
+
+  function liverySummary(card, {name, model, author, heading = "strong", badge, stats = true}) {
+    const container = heading === "strong" ? "span" : "div";
+    const summary = element(container, null, "livery-summary");
+    const head = element(container, null, "livery-heading");
+    const title = element(heading, name, "livery-title");
+    title.title = name;
+    head.append(title);
+    if (badge) head.append(badge);
+    summary.append(head);
+    function line(symbol, label, value) {
+      const row = element("span", null, "livery-line");
+      const text = element("span");
+      text.append(value);
+      text.title = text.textContent;
+      row.append(icon(symbol), element("span", label, "ui-sr-only"), text);
+      return row;
+    }
+    if (model) summary.append(line("directions_car", "车型", model));
+    const byline = line("person", "作者", author);
+    const issues = authorIssues(card?.diagnostics);
+    if (issues.length) {
+      const warning = icon("warning");
+      warning.classList.add("livery-author-warning");
+      byline.append(warning, element("span", "作者字段异常", "ui-sr-only"));
+      withHelp(byline, issues.join("\n"));
+    }
+    summary.append(byline);
+    if (stats && card) {
+      const info = element("span", null, "livery-stats");
+      const count = card.body?.stored_layers ?? card.vinyl_layers ?? card.layers;
+      info.append(line("calendar_today", "日期", card.game_date || "日期未知"),
+        line("layers", "纹饰", count == null ? "无法统计" : count.toLocaleString()));
+      summary.append(info, generationBadge(card.generation));
+    }
+    return summary;
+  }
+
+  function generationRows(r) {
+    const rows = [["检测结果", generationLabels[r.status]], ["算法版本", r.version], ["解析版本", r.parser_version]];
+    if (r.error) rows.push(["原因", r.error]);
+    if (r.reason === "no_layers") rows.push(["原因", "没有纹饰"]);
+    if (r.eligible != null) rows.push(["参与分析的纹饰", r.eligible]);
+    if (r.status === "possible") {
+      const ratio = value => (value * 100).toFixed(1) + "%";
+      rows.push(["命中特征", generationFeatures(r)], ["投影面", surfaces[r.surface]],
+        ["分析范围", r.slot == null ? "面上未分组的纹饰" : "顶层槽位 " + (r.slot + 1)],
+        ["范围内有效纹饰", r.count], ["简单图形占比", ratio(r.simple_ratio)],
+        ["不同颜色数（含透明度）", r.colors], ["不同颜色数占比", ratio(r.color_ratio)],
+        ["连续同色段数", r.runs], ["平均段长", r.mean_run.toFixed(2)], ["归一化步长", r.step.toFixed(4)]);
+    }
+    return rows;
+  }
+
   function metadataRows(card) {
     const body = card.body || {};
     const rows = [
@@ -142,7 +228,7 @@ const MaterialUI = (() => {
     const section = element("div", null, "metadata-extras");
     function group(title, rows, className = "") {
       const block = element("details");
-      block.open = className === "section-counts";
+      block.open = className === "section-counts" || className === "generation-evidence";
       const list = element("dl", null, className);
       for (const [key, value] of rows) {
         if (value != null) list.append(element("dt", key), element("dd", value));
@@ -152,12 +238,12 @@ const MaterialUI = (() => {
       section.append(block);
     }
     if (body.sections) {
-      const labels = ["前部", "后部", "车顶", "左侧", "右侧", "尾翼", "前风挡", "后风挡", "顶窗", "左窗", "右窗"];
-      group("各投影面纹饰数", body.sections.map((count, i) => [labels[i], count]), "section-counts");
+      group("各投影面纹饰数", body.sections.map((count, i) => [surfaces[i], count]), "section-counts");
     }
     group("纹饰与车漆", [["分组（不含面根）", body.groups], ["遮罩纹饰", body.masks], ["光栅图形", body.logos],
       ["自定义车漆", body.custom_paint == null ? "未知" : body.custom_paint ? "已启用自定义色" : "未启用自定义色"],
       ["材质记录", body.paint_records], ["面板数", body.panels]]);
+    if (card.generation) group("生成检测（实验性）", generationRows(card.generation), "generation-evidence");
     group("格式与资源", [["资源 GUID（原始）", card.asset_id], ["类型编号", card.header_kind],
       ["header 版本", card.header_version], ["正文版本", body.version], ["信息区版本", body.info_version],
       ["来源状态原值", body.source_state], ["类别原值", body.category]]);
@@ -464,6 +550,7 @@ const MaterialUI = (() => {
   }
 
   return {icon, withHelp, authorTable, authorEditor, authorIssues, metadataRows, metadataExtras, metadataIssues,
+    liverySummary, generationFilter, generationBadge,
     errorDetails, errorSummary, errorTechnical, errorNotice, request, readJSON,
     thumbnailFailure, refreshAppearance};
 })();

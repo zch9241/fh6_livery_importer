@@ -12,6 +12,7 @@ from cache_cleanup import CacheCleanup
 from dedupe_liveries import write_report
 from import_liveries import SaveAccount, rename_new, snapshot
 from livery_cache_lock import CacheBusy, cache_guard
+from livery_generation import color_steps
 from livery_metadata import checked_header
 from livery_paths import ImportBlocked, describe_save
 from livery_settings import Settings
@@ -198,6 +199,39 @@ class SaveToolsTests(unittest.TestCase):
             self.assertEqual(self.author().detail(key)["body"]["logos"], 1)
         path.write_bytes(make_livery([vinyl_group([vinyl_record(101)])]))
         self.assertEqual(tool.detail(key)["body"]["logos"], 0)
+
+    def test_generation_scan_is_read_only_bounded_and_content_bound(self):
+        tool = self.author()
+        path = self.save / FIRST / "C_livery"
+        shapes = [vinyl_record(101, bgra=i.to_bytes(4, "little")) for i in range(300)]
+        path.write_bytes(make_livery([vinyl_group(shapes)], state=17))
+        other = self.save / SECOND / "C_livery"
+        other.write_bytes(path.read_bytes())
+        bad = self.save / THIRD / "C_livery"
+        bad.write_bytes(make_livery([], artwork_tag=b"oops"))
+        before = snapshot(self.save)
+        rows = tool.list()["rows"]
+        self.assertIsNone(rows[0]["generation"])
+        with patch("livery_generation.color_steps", wraps=color_steps) as detector:
+            results = tool.generation_batch(rows)["results"]
+            self.assertEqual(detector.call_count, 1)
+            self.assertEqual(results[rows[0]["id"]]["total"], 300)
+            self.assertEqual(results[rows[2]["id"]]["status"], "unknown")
+            self.assertEqual(tool.detail(rows[0]["id"])["generation"], results[rows[0]["id"]])
+            self.assertEqual(detector.call_count, 1)
+        self.assertEqual(snapshot(self.save), before)
+        self.assertFalse(self.backup.exists())
+        with patch("livery_generation.ALGORITHM_VERSION", 99):
+            self.assertIsNone(tool.list()["rows"][0]["generation"])
+            self.assertEqual(tool.generation_batch(rows)["results"][rows[0]["id"]]["version"], 99)
+        path.write_bytes(make_livery([]))
+        changed = tool.generation_batch(rows)["results"][rows[0]["id"]]
+        self.assertEqual(changed["status"], "unknown")
+        self.assertIn("变化", changed["error"])
+        self.assertEqual(tool.detail(rows[0]["id"])["generation"]["reason"], "no_layers")
+        for targets in ([], rows * 9, [{}], "invalid"):
+            with self.assertRaises(ValueError):
+                tool.generation_batch(targets)
 
     def test_explicit_edit_scopes_and_undo_on_conflicting_pair(self):
         tool = self.author()

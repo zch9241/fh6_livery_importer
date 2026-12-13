@@ -9,6 +9,7 @@ from collections import OrderedDict
 from pathlib import Path
 from threading import Lock
 
+import livery_generation
 from dedupe_liveries import write_report
 from import_liveries import SaveAccount, entry_id, rename_new, snapshot, utc_now
 from livery_cache_lock import cache_guard
@@ -28,25 +29,38 @@ AUTHOR_OPERATION = re.compile(r"author-[0-9a-f]{32}")
 MAX_THUMBNAIL = 16 * 1024 * 1024
 
 # Tools are recreated per HTTP request. Keep only small summaries, never raw saves or trees.
-_summaries: OrderedDict[tuple[int, bytes], tuple[str, dict]] = OrderedDict()
+_summaries: OrderedDict[tuple[int, bytes, tuple[int, int]], tuple[str, dict]] = OrderedDict()
 _summary_lock = Lock()
+_analysis_locks = [Lock() for _ in range(32)]
 
 
-def body_summary(raw: bytes, carid: int, *, detailed: bool) -> tuple[bytes, str, dict]:
+def body_summary(raw: bytes, carid: int, *, detailed: bool, expected: str | None = None) -> tuple[bytes, str, dict]:
     digest = hashlib.sha256(raw).digest()
-    key = (carid, digest)
+    if expected is not None and digest.hex() != expected:
+        raise ValueError("纹饰内容已变化，请重新读取存档。")
+    # A detail click can overlap the background scan. Never hold the LRU lock during a tree walk.
+    if detailed:
+        with _analysis_locks[digest[0] % len(_analysis_locks)]:
+            return _body_summary(raw, carid, digest, detailed=True)
+    return _body_summary(raw, carid, digest, detailed=False)
+
+
+def _body_summary(raw: bytes, carid: int, digest: bytes, *, detailed: bool) -> tuple[bytes, str, dict]:
+    key = (carid, digest, livery_generation.version())
     with _summary_lock:
         cached = _summaries.get(key)
-        if cached and (not detailed or "tree_layers" in cached[1] or "tree_error" in cached[1]):
+        if cached and (not detailed or "generation" in cached[1]):
             _summaries.move_to_end(key)
             return digest, *cached
     payload = read_livery_payload(raw, carid)
     summary = payload.metadata()
     if detailed:
         try:
-            summary.update(payload.read_vinyls().statistics())
+            vinyls, summary["generation"] = payload.analyze(fingerprints=False)
+            summary.update(vinyls.statistics())
         except ValueError as error:
             summary["tree_error"] = str(error)
+            summary["generation"] = livery_generation.unavailable(str(error))
     with _summary_lock:
         if detailed or key not in _summaries:
             _summaries[key] = payload.author_identity, summary
@@ -169,11 +183,20 @@ class SaveAuthorTool:
                 row["id"] = self.row_id(target, root_id)
             except (OSError, ValueError) as failure:
                 issues.append(f"无法读取涂装目录（{failure}）")
+                row["generation"] = livery_generation.unavailable(str(failure))
+                row["read_error"] = True
             else:
                 _, fields = self.read_fields(target, carid)
                 if "body" in fields:
                     matching_bodies.setdefault(fields["body_sha256"], []).append(row)
+                try:
+                    check_path(target / "bigThumb.webp")
+                    row["thumbnail"] = True
+                except (OSError, ValueError):
+                    row["thumbnail"] = False
                 row.update(name=fields["name"], author=fields["author"], diagnostics=fields["diagnostics"],
+                           body_sha256=fields.get("body_sha256"), generation=fields["generation"],
+                           read_error=bool(fields["errors"]),
                            game_date=fields.get("game_date"), layers=fields.get("body", {}).get("stored_layers"))
                 if fields["author"] is not None and author_key(fields["author"]) is None:
                     row["author"] = ""
@@ -194,6 +217,27 @@ class SaveAuthorTool:
                 "account": str(self.location.account), "rows": rows,
                 "recovery": recovery, "error": error, "car_error": car_error}
 
+    def generation_batch(self, targets: list) -> dict:
+        """Analyze a bounded page of rows from a particular list snapshot, without opening a write session."""
+        if not isinstance(targets, list) or not 1 <= len(targets) <= 24:
+            raise ValueError("每次请选择 1 至 24 份涂装。")
+        results = {}
+        for item in targets:
+            if (not isinstance(item, dict) or not isinstance(item.get("id"), str)
+                    or not isinstance(item.get("body_sha256"), str)
+                    or not re.fullmatch("[0-9a-f]{64}", item["body_sha256"])):
+                raise ValueError("涂装标识或正文摘要无效。")
+            key = item["id"]
+            try:
+                target, carid = self.target(key)
+                raw = read_bounded(target / "C_livery", MAX_LIVERY_BYTES)
+                _, _, summary = body_summary(raw, carid, detailed=True, expected=item["body_sha256"])
+                self.target(key)
+                results[key] = summary["generation"]
+            except (OSError, ValueError) as error:
+                results[key] = livery_generation.unavailable(str(error))
+        return {"results": results}
+
     def read_fields(self, target: Path, carid: int, *, detailed: bool = False) -> tuple[dict, dict]:
         raw, fields = {}, {"name": None, "author": None, "identity": None, "body_identity": None,
                            "asset_id": None, "errors": {}}
@@ -213,10 +257,13 @@ class SaveAuthorTool:
             fields["errors"]["header"] = str(failure)
         try:
             raw["C_livery"] = read_bounded(target / "C_livery", MAX_LIVERY_BYTES)
-            digest, fields["body_identity"], fields["body"] = body_summary(raw["C_livery"], carid, detailed=detailed)
+            digest, fields["body_identity"], summary = body_summary(raw["C_livery"], carid, detailed=detailed)
             fields["body_sha256"] = digest.hex()
+            fields["body"] = summary.copy()
+            fields["generation"] = fields["body"].pop("generation", None)
         except (OSError, ValueError) as failure:
             fields["errors"]["C_livery"] = str(failure)
+            fields["generation"] = livery_generation.unavailable(str(failure))
         fields["diagnostics"] = author_diagnostics(fields["author"], fields["identity"], fields["body_identity"])
         if len(raw) == 2:
             fields["pair_bytes"] = sum(map(len, raw.values()))

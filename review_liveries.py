@@ -23,6 +23,7 @@ from itertools import combinations
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
+import livery_generation
 from dedupe_liveries import (
     LiveryFiles, check_path, dedupe_location, deduplicate_batch, locked_manifest, load_candidates, validate_dedupe,
     write_report,
@@ -76,6 +77,7 @@ CONTENT_SECURITY_POLICY = (
     "frame-ancestors 'none'; base-uri 'none'"
 )
 VinylKey = tuple[int, str]
+AnalysisKey = tuple[VinylKey, tuple[int, int]]
 LiveryLocation = tuple[Path, str, str]
 VINYL_CACHE_ENTRIES = 128
 VINYL_CACHE_RECORDS = 1_200_000
@@ -104,14 +106,15 @@ class DecodedVinyl:
     author_identity: str | None = None
     cacheable: bool = True
     body: dict = field(default_factory=dict)
+    generation: dict | None = None
 
     @property
     def records(self) -> int:
         return len(self.vinyls.counts) if self.vinyls is not None else 0
 
 
-def decode_vinyl(job: tuple[VinylKey, Path]) -> DecodedVinyl:
-    (carid, digest), path = job
+def decode_vinyl(job: tuple[VinylKey, Path, dict | None]) -> DecodedVinyl:
+    (carid, digest), path, generation = job
     identity = None
     body = {}
     try:
@@ -126,9 +129,13 @@ def decode_vinyl(job: tuple[VinylKey, Path]) -> DecodedVinyl:
         payload = read_livery_payload(raw, carid)
         identity = payload.author_identity
         body = payload.metadata()
-        vinyls = payload.read_vinyls()
+        # Reuse the mandatory similarity pass, including in process-pool workers.
+        if generation is None:
+            vinyls, generation = payload.analyze(fingerprints=True)
+        else:
+            vinyls = payload.read_vinyls()
         body.update(vinyls.statistics())
-        return DecodedVinyl(vinyls, "", identity, body=body)
+        return DecodedVinyl(vinyls, "", identity, body=body, generation=generation)
     except ValueError as error:
         return DecodedVinyl(None, str(error), identity, body=body)
     except OSError as error:
@@ -140,18 +147,22 @@ class VinylCache:
 
     def __init__(self, executor: ProcessPoolExecutor | None = None):
         self.executor = executor
-        self.entries: OrderedDict[VinylKey, DecodedVinyl] = OrderedDict()
+        self.entries: OrderedDict[AnalysisKey, DecodedVinyl] = OrderedDict()
+        # Retain small verdicts beyond eviction of the much larger similarity fingerprints.
+        self.generation: OrderedDict[AnalysisKey, dict] = OrderedDict()
         self.records = 0
 
     def read(self, jobs: dict[VinylKey, Path]) -> dict[VinylKey, DecodedVinyl]:
+        version = livery_generation.version()
         results = {}
         missing = []
         for key, path in jobs.items():
-            if key in self.entries:
-                results[key] = self.entries[key]
-                self.entries.move_to_end(key)
+            cache_key = (key, version)
+            if cache_key in self.entries:
+                results[key] = self.entries[cache_key]
+                self.entries.move_to_end(cache_key)
             else:
-                missing.append((key, path))
+                missing.append((key, path, self.generation.get(cache_key)))
         if self.executor is not None and len(missing) >= PARALLEL_DECODE_MINIMUM:
             try:
                 decoded = list(self.executor.map(decode_vinyl, missing, chunksize=2))
@@ -160,11 +171,16 @@ class VinylCache:
                 decoded = map(decode_vinyl, missing)
         else:
             decoded = map(decode_vinyl, missing)
-        for (key, _), result in zip(missing, decoded, strict=True):
+        for (key, _, _), result in zip(missing, decoded, strict=True):
             results[key] = result
             if result.cacheable:
-                self.entries[key] = result
+                self.entries[key, version] = result
                 self.records += result.records
+                if result.generation:
+                    self.generation[key, version] = result.generation
+                    self.generation.move_to_end((key, version))
+                    if len(self.generation) > 2048:
+                        self.generation.popitem(last=False)
         while len(self.entries) > VINYL_CACHE_ENTRIES or self.records > VINYL_CACHE_RECORDS:
             _, evicted = self.entries.popitem(last=False)
             self.records -= evicted.records
@@ -232,6 +248,7 @@ def describe_liveries(locations: list[LiveryLocation], vinyl_cache: VinylCache) 
         card.update(
             body_author_identity=part.author_identity, vinyl_error=part.error,
             body=part.body,
+            generation=part.generation or livery_generation.unavailable(part.error),
             diagnostics=author_diagnostics(card["author"], card["header_author_identity"], part.author_identity),
             vinyl_layers=part.vinyls.total if part.vinyls is not None else None,
         )

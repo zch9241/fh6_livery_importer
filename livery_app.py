@@ -560,6 +560,8 @@ class Launcher:
                 result = self.start(data)
             elif route == "api/author/list":
                 result = self.author_tool(data).list()
+            elif route == "api/author/generation":
+                result = self.author_tool(data).generation_batch(data["targets"])
             elif route == "api/author/detail":
                 result = self.author_tool(data).detail(data["target"])
             elif route == "api/author/authors":
