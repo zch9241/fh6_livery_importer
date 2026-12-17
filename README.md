@@ -102,14 +102,23 @@ uv run livery_app.py
 
 ### 构建和发布（维护者）
 
-在 Windows x64 上安装带有 Tcl/Tk 的 Python 3.13、Git、uv 和 Node.js，在仓库根目录用 PowerShell 执行以下命令。
+在 Windows x64 上安装带有 Tcl/Tk 的 Python 3.13、Git、uv、Node.js 和 Visual Studio 2022 的 C++ 桌面开发工具及 Windows SDK。在开发人员 PowerShell 中进入仓库根目录。首次构建时准备两个独立的干净源码目录。
+
+```powershell
+git clone https://github.com/GameTechDev/PresentMon.git build/PresentMon
+git -C build/PresentMon checkout --detach 95d0312ab564d89f4b98278a3501ba347259f6cb
+git clone https://github.com/USCiLab/cereal.git build/cereal
+git -C build/cereal checkout --detach ebef1e929807629befafbb2918ea1a08c7194554
+```
+
+运行测试并打包。已有对应源码时，可用 `--presentmon` 和 `--cereal` 指定目录。
 
 ```powershell
 uv sync --locked --group build --python 3.13
 $env:PYTHONUTF8 = '1'
-.venv\Scripts\python.exe -m unittest discover
+uv run --locked --group build python -m unittest discover
 node test_cache_storage.mjs
-.venv\Scripts\python.exe scripts/build_release.py
+uv run --locked --group build python scripts/build_release.py
 ```
 
 构建脚本会自检 EXE 并在 `dist/` 生成 ZIP 和 `SHA256SUMS.txt`。
@@ -185,10 +194,9 @@ node test_cache_storage.mjs
 
 #### 3.1 动态补偿所需的帧时间采集器
 
-动态补偿使用单独安装的 [PresentMon 2.6.1 x64 命令行版](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1)。将官方文件 `PresentMon-2.6.1-x64.exe` 放在 `%LOCALAPPDATA%\FH6LiveryImporter\tools`。如果同一目录已有本地低延迟版 `PresentMon-2.6.1-fh6-x64.exe`，工具会优先使用它。
+绿色版在 `tools` 目录中附带基于 [PresentMon 2.6.1](https://github.com/GameTechDev/PresentMon/releases/tag/v2.6.1) 自行编译的低延迟命令行版。请完整解压。导入器会优先校验并使用随包文件，无需单独安装。可以在“设置 → 涂装定位器”关闭动态补偿。
 
-> [!TIP]
-> 在后续 release 会考虑添加低延迟版本到编译分发中。
+从源码运行时，可将官方文件 `PresentMon-2.6.1-x64.exe` 放在 `%LOCALAPPDATA%\FH6LiveryImporter\tools`。绿色版的内置采集器不可用时也会检查这个目录，优先尝试通过校验的本地低延迟版。未收到帧数据时仍可使用原始滚轮计数。
 
 #### 3.2 定位流程
 
@@ -203,7 +211,9 @@ node test_cache_storage.mjs
 >
 > - 每手动删除一份旧版，返回工具确认位置已刷新（或点击刷新按钮），再回到游戏定位下一份涂装，防止位置变化导致计算出错。
 >
-> - 使用动态补偿功能需要安装 `PresentMon`
+> - 定位器中的生成检测为实验性功能。重复标记表示当前存档中有其他涂装的 `C_livery` 正文完全相同。没有标记的涂装仍可能外观相似。
+
+在首页打开涂装定位器后，点击卡片名称即可查看元数据。只读时可搜索和定位。关闭游戏、等待同步结束并结束定位后，可选择“修改作者”。首次修改会先创建并校验全量备份，核对预览后再确认写入。只能修改支持的普通涂装目录。也可以在同一位置撤销上次作者修改。
 
 > [!TIP]
 > 在“设置 → 涂装定位器”中可以开关“动态补偿”功能，这是一个有利于提升定位精度的功能，虽然即使开启了这个功能，依旧不能实现完全精准定位，但比单纯监听滚轮输入的精度更高。
@@ -239,13 +249,28 @@ node test_cache_storage.mjs
 
 <img src="./figs/preview_3.png" width="100%" alt="辅助工具">
 
+### 3D 涂装预览（原型）
+
+在涂装定位器、修改存档涂装作者、同批审核、元数据预览和导入与恢复中，点击卡片上的“3D 预览”。关闭弹窗后可继续原来的操作。待导入涂装使用暂存副本，已导入涂装使用已核实的存档文件。
+
+也可以在首页打开“辅助工具 → 3D 涂装预览”。需要本机安装 FH6，并使用支持 WebGL 2 的浏览器。无需启动游戏。工具只读取本机资源和涂装，不修改存档。
+
+1. 如果未自动找到游戏，点击“游戏目录”，选择包含 `media` 的 FH6 安装目录。手动选择只在当前页面生效。
+2. 点击“从存档选择”，指定 `ContainersRoot` 并读取存档。使用独立副本时勾选“使用存档副本”。可以按涂装名称、作者或车辆 ID 搜索。也可以点击“打开涂装文件”，直接选择解包后的 `C_livery` 或 `*.C_livery`。
+3. 拖动旋转，右键拖动平移，滚轮缩放。点击“画质与部件”调整模型精度、纹理精度和可选部件。关闭预览会释放当前模型。
+
+在“画质与部件”中可以查看原厂前后轮规格。原型暂用 [FH6 Livery Viewer 整理的轮组数据](THIRD_PARTY_NOTICES.md#local-3d-preview)，随工具离线提供，目前收录 705 款车型。游戏更新后，新车可能尚未收录。此时工具会按轮拱估算轮胎尺寸，并在预览下方提示。后续计划由本项目从本机游戏数据自行提取和校验规格，跟进新增车型。
+
+预览使用原厂轮组，暂不还原玩家改装的轮胎和悬架设置。卡钳按模型材质和可识别的涂装配色显示。车漆、玻璃、灯具和胎面细节为模拟效果。缺少纹饰或部件时，请留意预览下方的提示。实际效果以游戏内为准。
+
 ## 致谢与参考项目
 
 感谢以下开源项目及其开发者为本项目提供的数据、技术参考和基础组件。
 
-- [FH6 Livery Viewer](https://github.com/Hx-zh/fh6-livery-viewer)：本项目使用其维护的 [`cars.json`](https://github.com/Hx-zh/fh6-livery-viewer/blob/main/cars.json) 车型 ID 与名称对照表。
+- [FH6 Livery Viewer](https://github.com/Hx-zh/fh6-livery-viewer) 提供了 [车型 ID 与名称对照表](https://github.com/Hx-zh/fh6-livery-viewer/blob/main/cars.json) 和 [原厂轮组规格表](https://github.com/Hx-zh/fh6-livery-viewer/blob/17f4880d63d7770d73641e8c2286b1273383d4ad/viewer3d/assets/cars/wheel_sizes.json)。
 - [Forza Horizon Livery Inspector](https://github.com/Dr-hydra/forza-horizon-livery-inspector)：为涂装文件格式及图层数据的解析提供参考与代码支持。
 - [Forza Livery Gallery](https://github.com/gradbradice/forza-livery-gallery)：为涂装浏览与管理功能的开发提供参考。
+- [ForzaLiveryStudio](https://github.com/Arstz/ForzaLiveryStudio) 提供了车辆资源格式、材质和纹饰编号的参考。
 - Forza Header Editor (原始仓库未知)：为涂装header解析提供参考。
 - [Beer CSS](https://github.com/beercss/beercss)：本项目使用的 Material Design 前端 UI 框架。
 - [Material Symbols](https://github.com/google/material-design-icons)：本项目使用的图标字体。

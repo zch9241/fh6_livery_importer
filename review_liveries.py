@@ -24,6 +24,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import livery_generation
+import livery_preview
 from dedupe_liveries import (
     LiveryFiles, check_path, dedupe_location, deduplicate_batch, locked_manifest, load_candidates, validate_dedupe,
     write_report,
@@ -613,6 +614,8 @@ class ReviewBatch:
                     item["reason"] = f"{self.batch / entry['staged_path']}：作者修改记录校验失败。{error}"
                     item["status"] = "invalid_stage"
                     continue
+            card["preview"] = {"file": str(self.batch / entry["staged_path"] / "C_livery"),
+                               "body_sha256": actual["C_livery"]}
             item["status"] = "skipped" if item["action"] in EXCLUDED_ACTIONS else "retained"
             batch_by_car[item["carid"]].append(item)
             batch_vinyls[candidate_id] = vinyls
@@ -1141,6 +1144,8 @@ class ReviewBatch:
                 card["game_date"] = metadata.game_date.isoformat()
         except (OSError, ValueError) as error:
             card["metadata_error"] = f"{directory / 'header'}：{error}"
+        if not card.get("error") and (digest := actual.get("C_livery")):
+            card["preview"] = {"file": str(directory / "C_livery"), "body_sha256": digest}
         if thumbnail := actual.get("bigThumb.webp"):
             card["thumbnail"] = f"thumb/save/{directory_name}?v={thumbnail}"
         return card
@@ -1283,8 +1288,10 @@ class ReviewBatch:
 
 
 def make_handler(review: ReviewBatch | None, prefix: str, *, launcher=None):
+    preview = livery_preview.PreviewTool() if launcher is None else None
     navigator = NavigatorPage(launcher.store if launcher is not None else review.settings_store,
-                              review.importer.location if review is not None else None)
+                              review.importer.location if review is not None else None,
+                              author_tools=launcher is not None)
     navigator_assets = {"navigator.html": "text/html; charset=utf-8", "navigator.js": "text/javascript; charset=utf-8",
                         "navigator.css": "text/css; charset=utf-8"}
     assets = {
@@ -1304,7 +1311,10 @@ def make_handler(review: ReviewBatch | None, prefix: str, *, launcher=None):
             self.send_header("Cache-Control", cache_control)
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
-            self.send_header("Content-Security-Policy", CONTENT_SECURITY_POLICY)
+            policy = CONTENT_SECURITY_POLICY
+            if urlsplit(self.path).path == prefix + "preview.html":
+                policy = policy.replace("frame-ancestors 'none'", "frame-ancestors 'self'")
+            self.send_header("Content-Security-Policy", policy)
             self.end_headers()
             self.wfile.write(payload)
 
@@ -1362,6 +1372,16 @@ def make_handler(review: ReviewBatch | None, prefix: str, *, launcher=None):
         def do_GET(self):
             route = self.route()
             if route is None:
+                return
+            if launcher is None and route in livery_preview.ASSETS:
+                filename, content_type = livery_preview.ASSETS[route]
+                self.respond(HTTPStatus.OK, content_type, (Path(__file__).with_name("home_ui") / filename).read_bytes())
+                return
+            if launcher is None and route == "api/preview-3d":
+                try:
+                    self.json_response(HTTPStatus.OK, livery_preview.sources(review.settings_store.load().settings))
+                except (ValueError, OSError) as error:
+                    self.json_response(HTTPStatus.BAD_REQUEST, {"error": str(error)})
                 return
             if route in navigator_assets:
                 asset = Path(__file__).with_name("home_ui") / route
@@ -1427,11 +1447,17 @@ def make_handler(review: ReviewBatch | None, prefix: str, *, launcher=None):
             if route == "api/navigator/pick" and launcher is not None:
                 launcher.post(self, "api/pick")
                 return
-            if route in {"api/navigator", "api/navigator/pick"}:
+            if launcher is None and route == "api/pick":
+                route = "api/navigator/pick"
+            if route in {"api/navigator", "api/navigator/pick"} or (
+                    preview is not None and route.startswith("api/preview-3d/")):
                 if not self.same_origin():
-                    self.json_response(HTTPStatus.FORBIDDEN, {"error": "请从本机定位器发起操作。"})
+                    self.json_response(HTTPStatus.FORBIDDEN, {"error": "请从本机页面发起操作。"})
                     return
                 try:
+                    if route.startswith("api/preview-3d/"):
+                        preview.respond(self, route, self.read_json(65536))
+                        return
                     data = self.read_json(4096)
                     if route.endswith("/pick"):
                         from livery_app import pick_local
@@ -1473,6 +1499,7 @@ def make_handler(review: ReviewBatch | None, prefix: str, *, launcher=None):
             except (OSError, ValueError, KeyError) as error:
                 self.json_response(HTTPStatus.BAD_REQUEST, {"error": str(error)})
             else:
+                report["preview_url"] = ("../../" if launcher is not None else "") + "preview.html"
                 if "game_locations" in report:
                     report["navigator_url"] = ("../../" if launcher is not None else "") + "navigator.html"
                 if launcher is not None and choice is not None and (notice := report.get("import_notice")):

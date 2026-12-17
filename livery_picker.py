@@ -18,6 +18,10 @@ def main() -> None:
         options = {"parent": root, "initialdir": str(folder)}
         if kind == "directory":
             selected = filedialog.askdirectory(**options, title="选择目录", mustexist=True)
+        elif kind == "livery":
+            selected = filedialog.askopenfilename(
+                **options, title="选择涂装文件", filetypes=[("涂装正文", "*C_livery"), ("所有文件", "*")],
+            )
         else:
             label, pattern = ("批次清单", "manifest.json") if kind == "manifest" else ("车型 JSON", "*.json")
             selected = filedialog.askopenfilename(

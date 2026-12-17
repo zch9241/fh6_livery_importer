@@ -288,10 +288,16 @@ function duplicateStatus(comparisons, item) {
   return "未发现相同正文";
 }
 
+function appendPreview(actions, card) {
+  if (!card?.preview) return;
+  actions.append(MaterialUI.previewButton(card.preview, card.name || card.target_name, state.report.preview_url));
+}
+
 function showCard(card, {title, source, model, tools = [], actions = [], fields = [], removable, comparisons}) {
   const element = node("article", null, "card compare-card ui-panel no-margin");
   const toolbar = node("div", null, "card-toolbar");
   toolbar.append(node("h3", title), ...tools);
+  if (state.report.phase === "batch") appendPreview(toolbar, card);
   const media = node("div", null, "review-media");
   const image = imageFor(card);
   if (image.matches("button")) image.dataset.reviewFocus = "image-" + title;
@@ -548,6 +554,7 @@ function galleryCard(item, candidates) {
     compare.setAttribute("aria-pressed", String(selected));
     actions.append(compare, exclusionButton(item));
   }
+  appendPreview(actions, item.card);
   actions.append(technical);
   body.append(actions);
   const media = node("div", null, "review-media");
@@ -1055,6 +1062,7 @@ function renderMetadata() {
       state.busy || Boolean(card.metadata_error) || card.header_kind !== 3 || card.body_author_identity == null);
     modify.dataset.reviewFocus = "author-edit-" + item.id;
     actions.append(modify);
+    appendPreview(actions, card);
     if (edit) {
       const restore = button("还原原始作者", () => showAuthorDialog(item, true), "border ui-action compact", state.busy);
       restore.dataset.reviewFocus = "author-restore-" + item.id;
@@ -1159,6 +1167,7 @@ function renderGameLocations(locations) {
         actions.append(withHelp(button("定位", locate, (completed ? "tonal" : "primary") + " ui-action compact", state.busy),
           locations.simulated_navigation ? "从「我的设计」首页开始，程序会发送方向键移动到目标涂装。"
             : "从「我的设计」首页开始，切回游戏后按右上角浮窗操作。"));
+        appendPreview(actions, item);
         body.append(actions);
       }
       if (item.file_changes?.length) {
@@ -1397,9 +1406,10 @@ function renderImportList(rows, title, blocked) {
     ]);
     fields.className = "import-columns";
     row.append(fields);
+    const actions = node("div", null, "ui-action-row");
+    appendPreview(actions, record?.status === "committed" ? saved : item.card);
     if (record?.status === "committed") {
       if (record.author_restored) row.append(node("p", "已还原原始作者", "subtle"));
-      const actions = node("div", null, "ui-action-row");
       const disabled = state.busy || Boolean(blocked);
       const undo = button("撤销新增", () => previewRestore("remove", item.id), "border text-danger ui-action compact", disabled);
       undo.dataset.reviewFocus = "undo-import-" + item.id;
@@ -1409,8 +1419,8 @@ function renderImportList(rows, title, blocked) {
         restore.dataset.reviewFocus = "restore-author-" + item.id;
         actions.append(restore);
       }
-      row.append(actions);
     }
+    if (actions.childElementCount) row.append(actions);
     if (record?.error) row.append(errorDetails("写入异常", record.error));
     list.append(row);
   }

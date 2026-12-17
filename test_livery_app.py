@@ -102,6 +102,36 @@ class LauncherTests(unittest.TestCase):
         with patch("livery_settings.windows_accent", return_value=None):
             self.assertEqual(appearance(reset.settings), {"mode": "system", "color": None})
 
+    def test_standalone_review_card_preview(self):
+        request = self.request_for("full")
+        self.launcher.start(request)
+        job = self.wait_for(request["id"])
+        review = self.launcher.review_session(job["result"]["review"].split("/")[1])
+        with ThreadingHTTPServer(("127.0.0.1", 0), make_handler(review, "/session/")) as server:
+            thread = Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                origin = f"http://127.0.0.1:{server.server_port}"
+                prefix = origin + "/session/"
+                with urlopen(prefix + "api/review", timeout=4) as response:
+                    self.assertIn("frame-ancestors 'none'", response.headers["Content-Security-Policy"])
+                    report = json.load(response)
+                self.assertEqual(report["preview_url"], "preview.html")
+                source = report["candidates"][0]["card"]["preview"]
+                self.assertEqual(Path(source["file"]).read_bytes(), b"body")
+                with urlopen(prefix + report["preview_url"], timeout=4) as response:
+                    self.assertIn("frame-ancestors 'self'", response.headers["Content-Security-Policy"])
+                headers = {"Content-Type": "application/json", "Origin": origin}
+                body = json.dumps({**source, "id": str(uuid.uuid4())}).encode()
+                with patch("livery_preview.PreviewTool.load", return_value=b"packet") as load:
+                    url = prefix + "api/preview-3d/load"
+                    with urlopen(Request(url, body, headers), timeout=4) as response:
+                        self.assertEqual(response.read(), b"packet")
+                    load.assert_called_once_with(json.loads(body))
+            finally:
+                server.shutdown()
+                thread.join()
+
     def test_full_start_is_idempotent_and_history_preserves_review_phase(self):
         request = self.request_for("full")
         self.assertEqual(request["confirmation"]["account"], str(self.save))
@@ -139,6 +169,9 @@ class LauncherTests(unittest.TestCase):
                 imported = call(review_url, {"action": "commit_import", "confirmed": True,
                                              "plan_token": report["import"]["plan_token"]})
                 self.assertEqual(imported["import"]["entries"][0]["author"], "绘师甲")
+                source = imported["game_locations"]["imported"][0]["preview"]
+                self.assertEqual(Path(source["file"]), self.save / self.target / "C_livery")
+                self.assertEqual(source["body_sha256"], imported["import"]["entries"][0]["sha256"]["C_livery"])
                 self.assertTrue((self.save / self.target).is_dir())
                 call(review_url, {"action": "reopen_metadata"})
                 info = call(prefix + "api/inspect", {"manifest": job["manifest"]})

@@ -145,6 +145,34 @@ body .generation-filter .field.border > select { font-size: var(--ui-text-body);
 }
 .livery-generation:empty { display: none; }
 .livery-generation[data-status="possible"] { color: var(--primary); }
+.livery-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+  gap: var(--ui-space-3);
+  align-content: start;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.livery-card {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  gap: var(--ui-space-2);
+  margin: 0;
+  padding: var(--ui-space-2);
+  background: var(--surface-container);
+  border: 1px solid var(--outline-variant);
+  border-radius: var(--ui-radius-panel);
+  overflow-wrap: anywhere;
+}
+.livery-card:hover { border-color: var(--outline); }
+.livery-card:has(:checked, [aria-pressed="true"]) {
+  background: var(--primary-container);
+  border-color: var(--primary);
+  box-shadow: inset 0 0 0 1px var(--primary);
+}
+.livery-card .livery-stats { gap: var(--ui-space-1) var(--ui-space-3); }
+.livery-card :focus-visible { outline-offset: 1px; }
 
 .ui-notice {
   padding: var(--ui-space-3) var(--ui-space-4);
@@ -195,6 +223,30 @@ body dialog.ui-dialog {
 body dialog.ui-dialog[open] { transform: none; }
 body dialog.ui-dialog:not([open]) { display: none; }
 body dialog.ui-dialog::backdrop { background: rgb(0 0 0 / .42); opacity: 1; visibility: visible; }
+
+body dialog.livery-preview-dialog {
+  --ui-dialog-width: 90rem;
+  block-size: min(60rem, calc(100dvh - var(--ui-space-6)));
+  padding: 0;
+  overflow: hidden;
+}
+body dialog.livery-preview-dialog[open] {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+}
+.livery-preview-dialog > .ui-action-row {
+  justify-content: space-between;
+  padding: var(--ui-space-2) var(--ui-space-4);
+  margin: 0;
+}
+.livery-preview-dialog > iframe {
+  display: block;
+  inline-size: 100%;
+  block-size: 100%;
+  margin: 0;
+  border: 0;
+}
+.livery-card > .preview-trigger { align-self: end; }
 
 .ui-dialog-actions { justify-content: end; margin-block-start: var(--ui-space-4); }
 

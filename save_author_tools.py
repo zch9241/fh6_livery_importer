@@ -238,11 +238,15 @@ class SaveAuthorTool:
                 results[key] = livery_generation.unavailable(str(error))
         return {"results": results}
 
-    def read_fields(self, target: Path, carid: int, *, detailed: bool = False) -> tuple[dict, dict]:
+    def read_fields(self, target: Path, carid: int, *, detailed: bool = False,
+                    flat: bool = False) -> tuple[dict, dict]:
+        def part(name: str) -> Path:
+            return target.with_name(f"{target.name}.{name}") if flat else target / name
+
         raw, fields = {}, {"name": None, "author": None, "identity": None, "body_identity": None,
                            "asset_id": None, "errors": {}}
         try:
-            raw["header"] = read_header(target / "header")
+            raw["header"] = read_header(part("header"))
             header = parse_header(raw["header"])
             fields.update(header.card_fields(), identity=header.author_identity)
             if header.kind != 3:
@@ -256,7 +260,7 @@ class SaveAuthorTool:
         except (OSError, ValueError) as failure:
             fields["errors"]["header"] = str(failure)
         try:
-            raw["C_livery"] = read_bounded(target / "C_livery", MAX_LIVERY_BYTES)
+            raw["C_livery"] = read_bounded(part("C_livery"), MAX_LIVERY_BYTES)
             digest, fields["body_identity"], summary = body_summary(raw["C_livery"], carid, detailed=detailed)
             fields["body_sha256"] = digest.hex()
             fields["body"] = summary.copy()

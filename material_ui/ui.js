@@ -154,6 +154,36 @@ const MaterialUI = (() => {
     return withHelp(badge, possible ? generationFeatures(result) : result.error);
   }
 
+  function previewButton(source, name, url = "preview.html") {
+    const button = element("button", null, "border ui-action compact preview-trigger");
+    button.type = "button";
+    button.setAttribute("aria-haspopup", "dialog");
+    button.setAttribute("aria-label", "3D 预览 " + name);
+    button.append(icon("view_in_ar"), "3D 预览");
+    button.onclick = () => {
+      const dialog = element("dialog", null, "ui-dialog livery-preview-dialog");
+      const bar = element("div", null, "ui-action-row");
+      const close = element("button", "关闭", "ui-action compact");
+      close.type = "button";
+      close.onclick = () => dialog.close();
+      bar.append(element("strong", "3D 涂装预览"), close);
+      const frame = element("iframe");
+      frame.title = "3D 预览 " + name;
+      frame.previewSource = source;
+      frame.allowFullscreen = true;
+      frame.src = url;
+      dialog.setAttribute("aria-label", frame.title);
+      dialog.append(bar, frame);
+      dialog.onclose = () => {
+        dialog.remove();
+        button.focus({preventScroll:true});
+      };
+      document.body.append(dialog);
+      dialog.showModal();
+    };
+    return button;
+  }
+
   function liverySummary(card, {name, model, author, heading = "strong", badge, stats = true}) {
     const container = heading === "strong" ? "span" : "div";
     const summary = element(container, null, "livery-summary");
@@ -184,9 +214,12 @@ const MaterialUI = (() => {
     if (stats && card) {
       const info = element("span", null, "livery-stats");
       const count = card.body?.stored_layers ?? card.vinyl_layers ?? card.layers;
-      info.append(line("calendar_today", "日期", card.game_date || "日期未知"),
-        line("layers", "纹饰", count == null ? "无法统计" : count.toLocaleString()));
+      info.append(line("calendar_today", "日期", card.game_date || "日期未知"));
+      if (!card.pending) info.append(line("layers", "纹饰", count == null ? "无法统计" : count.toLocaleString()));
       summary.append(info, generationBadge(card.generation));
+      if (card.other_identical_bodies > 0) {
+        summary.append(line("content_copy", "重复涂装", "另有 " + card.other_identical_bodies + " 份相同正文"));
+      }
     }
     return summary;
   }
@@ -258,6 +291,75 @@ const MaterialUI = (() => {
       if (error) issues.push(error);
     }
     return issues;
+  }
+
+  function authorButton(label, help, onClick) {
+    const button = element("button", label, "primary ui-action compact");
+    button.type = "button";
+    button.addEventListener("click", onClick);
+    return withHelp(button, help);
+  }
+
+  function authorFields(values) {
+    const list = element("dl", null, "selection-facts");
+    for (const [label, value] of values) {
+      if (value != null && value !== "") list.append(element("dt", label), element("dd", value));
+    }
+    return list;
+  }
+
+  function authorValues(title, values) {
+    const column = element("section", undefined, "inset author-values no-margin");
+    column.append(element("h3", title), authorFields([
+      ["作者显示名", values.name === "" ? "（空）" : values.name ?? "无法读取"], ["header 作者身份字段", values.identity],
+      ["C_livery 作者身份字段", values.body_identity],
+    ]));
+    return column;
+  }
+
+  function showAuthorChoices(body, detail, {authors, failures}, onPreview) {
+    let selected = null;
+    const preview = authorButton("预览", "核对将写入的作者显示名、身份字段和全量备份范围", () => {
+      if (selected) onPreview(selected);
+    });
+    preview.disabled = true;
+    body.replaceChildren(authorValues("当前作者", {name: detail.author, identity: detail.identity,
+      body_identity: detail.body_identity}), authorEditor(authors, {name: detail.author}, author => {
+      selected = author;
+      preview.disabled = !author;
+    }));
+    if (failures.length) {
+      const skipped = element("details", undefined, "inset");
+      const list = element("ul", undefined, "tool-file-list");
+      for (const item of failures) list.append(element("li", `${item.path}\n${item.reason}`));
+      skipped.append(element("summary", `${failures.length} 个作者来源无法读取`), list);
+      body.append(skipped);
+    }
+    const actions = element("div", undefined, "ui-action-row ui-dialog-actions");
+    actions.append(preview);
+    body.append(actions);
+    body.querySelector("input[name='author-scope']:checked")?.focus();
+  }
+
+  function showAuthorPreview(body, plan, undo, model, thumbnail, onConfirm) {
+    const compare = element("div", undefined, "tool-compare");
+    compare.append(authorValues("当前值", plan.before), authorValues(undo ? "撤销后的值" : "目标值", plan.after));
+    const target = element("div", undefined, "tool-preview-target");
+    target.append(thumbnail, authorFields([
+      ["目标涂装", plan.name || "未命名涂装"], ["车型", model], ["目标目录", plan.target],
+      [plan.save_is_copy ? "全量备份范围（ContainersRoot 副本）" : "全量备份范围（整个账号）", plan.backup_scope],
+      ["本次全量备份位置", plan.backup_manifest],
+    ]));
+    body.replaceChildren(target, compare);
+    if (plan.no_change) {
+      body.append(element("p", "作者信息已一致。", "ui-notice"));
+      return;
+    }
+    const actions = element("div", undefined, "ui-action-row ui-dialog-actions");
+    actions.append(authorButton(undo ? "确认撤销" : "确认修改",
+      undo ? "校验当前文件并还原上次修改前的作者字段" : "使用本次全量备份，校验当前文件并写入作者字段",
+      () => onConfirm()));
+    body.append(actions);
   }
 
   function authorEditor(authors, current, onChange) {
@@ -549,8 +651,8 @@ const MaterialUI = (() => {
     return details;
   }
 
-  return {icon, withHelp, authorTable, authorEditor, authorIssues, metadataRows, metadataExtras, metadataIssues,
-    liverySummary, generationFilter, generationBadge,
+  return {icon, withHelp, showAuthorChoices, showAuthorPreview, authorTable, authorEditor, authorIssues, metadataRows, metadataExtras, metadataIssues,
+    previewButton, liverySummary, generationFilter, generationBadge, generationLabels,
     errorDetails, errorSummary, errorTechnical, errorNotice, request, readJSON,
     thumbnailFailure, refreshAppearance};
 })();

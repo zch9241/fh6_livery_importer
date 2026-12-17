@@ -1,0 +1,2 @@
+# Preserve the upstream catalogue checksum on Windows checkouts.
+livery_preview/wheel_sizes.json text eol=lf

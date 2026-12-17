@@ -17,9 +17,36 @@ AUTHOR_IDENTITY = slice(0x22, 0x2A)
 PLACEMENT = struct.Struct("<H6f4sB")
 FINGERPRINT = struct.Struct("<BH6f4s?")
 GroupTransform = tuple[float, float, float, float]
+# Preview coordinates are Y-up. Store the origin followed by the two rows
+# of the linear transform, in the same order as the GPU layer record.
+Affine = tuple[float, float, float, float, float, float]
+IDENTITY_2D: Affine = (0., 0., 1., 0., 0., 1.)
+PAINT_RECORD = struct.Struct("<QBB4sB4sII")
 
 # The FH6 surface and bitmap layout follows forza-horizon-livery-inspector.
 # See THIRD_PARTY_NOTICES.md for the MIT notice.
+
+
+@dataclass(frozen=True, slots=True)
+class Placement:
+    surface: int
+    shape: int
+    transform: Affine
+    bgra: bytes
+    mask: bool
+
+
+def render_transform(parent: Affine, x: float, y: float, sx: float, sy: float,
+                     angle: float, skew: float = 0.) -> Affine:
+    """Compose parent × translation × rotation × shear × scale for the preview."""
+    px, py, a, b, c, d = parent
+    radians = math.radians(angle)
+    cos, sin = math.cos(radians), math.sin(radians)
+    # Rotate both local axes in the parent's frame before applying shear.
+    ux, uy = a * cos + b * sin, c * cos + d * sin
+    vx, vy = b * cos - a * sin, d * cos - c * sin
+    return (px + a * x + b * y, py + c * x + d * y,
+            ux * sx, (vx + ux * skew) * sy, uy * sx, (vy + uy * skew) * sy)
 
 
 @dataclass(frozen=True)
@@ -75,7 +102,21 @@ class LiveryPayload:
                       custom_paint=any(data[i + 9] or data[i + 14] for i in range(start + 10, panels, 27)))
         return result
 
-    def read_vinyls(self, generation: GenerationInput | None = None, *, fingerprints: bool = True) -> Vinyls:
+    def paint_records(self) -> dict:
+        info = self.metadata()
+        if "paint_records" not in info:
+            raise ValueError("车漆记录缺失或格式不受支持。")
+        tree_size, = struct.unpack_from("<I", self.data, FH6_ARTWORK_OFFSET - 4)
+        start = FH6_ARTWORK_OFFSET + tree_size + 66 + info["contributors"] * 8
+        records = {}
+        for i in range(info["paint_records"]):
+            key, _, enabled, main, tinted, tint, manufacturer, finish = PAINT_RECORD.unpack_from(
+                self.data, start + i * PAINT_RECORD.size)
+            records[key] = (list(main[2::-1]) if enabled else None, list(tint[2::-1]) if tinted else None,
+                            manufacturer, finish)
+        return records
+
+    def artwork_data(self) -> bytes:
         offset = FH6_ARTWORK_OFFSET
         data = self.data
         if data[offset:offset + 4] != b"gyvl":
@@ -83,7 +124,10 @@ class LiveryPayload:
         end = offset + struct.unpack_from("<I", data, offset - 4)[0]
         if end < offset + 4 or data[end:end + 4] != b"yrvl":
             raise ValueError("C_livery 纹饰区长度无效")
-        return ArtworkReader(data[offset + 4:end], generation, fingerprints).read()
+        return self.data[offset + 4:end]
+
+    def read_vinyls(self, generation: GenerationInput | None = None, *, fingerprints: bool = True) -> Vinyls:
+        return ArtworkReader(self.artwork_data(), generation, fingerprints).read()
 
     def analyze(self, *, fingerprints: bool) -> tuple[Vinyls, dict]:
         generation = GenerationInput()
@@ -91,7 +135,8 @@ class LiveryPayload:
         return vinyls, generation.analyze(vinyls.total)
 
 
-def read_livery_payload(data: bytes, carid: int) -> LiveryPayload:
+def decode_livery_payload(data: bytes) -> LiveryPayload:
+    """Decode a standalone body without a containing save entry."""
     if not 8 <= len(data) <= MAX_LIVERY_BYTES:
         raise ValueError("C_livery 文件大小无效")
     compressed, expanded = struct.unpack_from("<II", data)
@@ -109,9 +154,14 @@ def read_livery_payload(data: bytes, carid: int) -> LiveryPayload:
             or payload[:8] != b"vlrc\x02\x00\x00\x00"
             or payload[0x1A:0x1E] != b"yrvl"):
         raise ValueError("C_livery 缺少受支持的 FH6 信息区")
-    if struct.unpack_from("<I", payload, 0x10)[0] != carid:
-        raise ValueError("C_livery 车型 ID 与目录不一致")
     return LiveryPayload(payload)
+
+
+def read_livery_payload(data: bytes, carid: int) -> LiveryPayload:
+    payload = decode_livery_payload(data)
+    if struct.unpack_from("<I", payload.data, 0x10)[0] != carid:
+        raise ValueError("C_livery 车型 ID 与目录不一致")
+    return payload
 
 
 def with_livery_author(original: bytes, carid: int, identity: str) -> bytes:
@@ -134,10 +184,13 @@ def verify_livery_author(original: bytes, updated: bytes, carid: int, identity: 
 
 
 class ArtworkReader:
-    def __init__(self, data: bytes, generation: GenerationInput | None = None, fingerprints: bool = True):
+    def __init__(self, data: bytes, generation: GenerationInput | None = None, fingerprints: bool = True,
+                 ordered: bool = False):
         self.data = data
         self.generation = generation
         self.fingerprints = fingerprints
+        self.ordered = ordered
+        self.placements: list[Placement] = []
         self.total = 0
         self.layers: list[bytes] = []
         self.steps = len(data)
@@ -155,7 +208,7 @@ class ArtworkReader:
         return Vinyls(Counter(self.layers), self.total, self.groups, self.masks, self.logos)
 
     def group(self, start: int, surface: int, parent: GroupTransform, depth: int,
-              masked: bool, shapes: list[Shape] | None) -> int:
+              masked: bool, shapes: list[Shape] | None, frame: Affine = IDENTITY_2D) -> int:
         self.steps -= 1
         if depth > 64 or self.steps < 0 or start + 23 > len(self.data):
             raise ValueError(f"纹饰分组长度无效，偏移 0x{start:X}")
@@ -183,8 +236,12 @@ class ArtworkReader:
             raise ValueError(f"纹饰分组变换无效，偏移 0x{start:X}")
 
         px, py, psx, psy = parent
-        # FH6 stores group rotation in descendant placements. The surface root is a panel frame.
+        # Preserve the historical matching and generation coordinates. Rendering
+        # needs the full transform for every nested group. The surface root is
+        # already oriented by the car's projection, so do not rotate it twice.
         transform = (px + x * psx, py + y * psy, sx * psx, sy * psy) if depth else parent
+        if self.ordered and depth:
+            frame = render_transform(frame, x, y, sx, sy, rotation)
         checkpoint = self.total
         shape_checkpoint = len(shapes) if shapes is not None else 0
         self.groups += int(depth > 0)
@@ -199,17 +256,18 @@ class ArtworkReader:
                         # A root slot is indivisible for detection, even with nested subgroups.
                         if depth == 0 and self.generation is not None:
                             nested = []
-                            cursor = self.group(cursor, surface, transform, depth + 1, masked, nested)
+                            cursor = self.group(cursor, surface, transform, depth + 1, masked, nested, frame)
                             if nested:
                                 self.generation.groups.append((surface, child, nested))
                         else:
-                            cursor = self.group(cursor, surface, transform, depth + 1, masked, shapes)
+                            cursor = self.group(cursor, surface, transform, depth + 1, masked, shapes, frame)
                     else:
-                        cursor = self.shape(cursor, surface, transform, masked, shapes)
+                        cursor = self.shape(cursor, surface, transform, masked, shapes, frame)
                 return cursor
             except ValueError:
                 self.total = checkpoint
                 del self.layers[checkpoint:]
+                del self.placements[checkpoint:]
                 if shapes is not None:
                     del shapes[shape_checkpoint:]
                 self.groups, self.masks, self.logos = stats
@@ -218,7 +276,7 @@ class ArtworkReader:
         raise AssertionError("No vinyl group frame attempted")
 
     def shape(self, offset: int, surface: int, parent: GroupTransform,
-              masked: bool, shapes: list[Shape] | None) -> int:
+              masked: bool, shapes: list[Shape] | None, frame: Affine) -> int:
         self.steps -= 1
         end = offset + 1 + PLACEMENT.size
         if self.steps < 0 or end > len(self.data) or self.data[offset] != 2:
@@ -226,22 +284,28 @@ class ArtworkReader:
         shape, angle, x, y, sx, sy, skew, bgra, mask = PLACEMENT.unpack_from(self.data, offset + 1)
         if not all(map(math.isfinite, (angle, x, y, sx, sy, skew))):
             raise ValueError(f"纹饰图层变换无效，偏移 0x{offset:X}")
-        theta = math.radians(-angle % 360)
-        cosine, sine = math.cos(theta), math.sin(theta)
-        px, py, psx, psy = parent
-        placement = (
-            px + psx * x, py + psy * y,
-            psx * sx * cosine, -psx * sy * (cosine * skew + sine),
-            psy * sx * sine, psy * sy * (cosine - sine * skew),
-        )
-        if not all(-1e9 <= value <= 1e9 for value in placement):
-            raise ValueError(f"纹饰图层坐标超出范围，偏移 0x{offset:X}")
+        if not self.ordered or self.fingerprints or shapes is not None:
+            theta = math.radians(-angle % 360)
+            cosine, sine = math.cos(theta), math.sin(theta)
+            px, py, psx, psy = parent
+            placement = (
+                px + psx * x, py + psy * y,
+                psx * sx * cosine, -psx * sy * (cosine * skew + sine),
+                psy * sx * sine, psy * sy * (cosine - sine * skew),
+            )
+            if not all(-1e9 <= value <= 1e9 for value in placement):
+                raise ValueError(f"纹饰图层坐标超出范围，偏移 0x{offset:X}")
+            if self.fingerprints:
+                rounded = (round(value, 4) or 0.0 for value in placement)
+                self.layers.append(FINGERPRINT.pack(surface, shape, *rounded, bgra, bool(mask)))
+            if shapes is not None and not (masked or mask) and GenerationInput.include(shape):
+                shapes.append(Shape(shape, bgra, placement[0], placement[1]))
+        if self.ordered:
+            world = render_transform(frame, x, y, sx, sy, angle, skew)
+            if not all(-1e9 <= value <= 1e9 for value in world):
+                raise ValueError(f"纹饰图层坐标超出范围，偏移 0x{offset:X}")
+            self.placements.append(Placement(surface, shape, world, bgra, masked or bool(mask)))
         self.total += 1
-        if self.fingerprints:
-            rounded = (round(value, 4) or 0.0 for value in placement)
-            self.layers.append(FINGERPRINT.pack(surface, shape, *rounded, bgra, bool(mask)))
-        if shapes is not None and not (masked or mask) and GenerationInput.include(shape):
-            shapes.append(Shape(shape, bgra, placement[0], placement[1]))
         self.masks += int(masked or bool(mask))
         self.logos += int(bool(shape & 0x8000))
         return end

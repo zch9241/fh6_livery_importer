@@ -191,7 +191,7 @@ function rowIssues(row) {
 
 function matchesIssue(row, issue) {
   const d = row.diagnostics;
-  if (!issue) return rowIssues(row).length > 0;
+  if (issue === "any") return rowIssues(row).length > 0;
   if (issue === "name") return d?.name_missing;
   if (issue === "different") return d?.same === false;
   if (issue === "unreadable" && row.read_error) return true;
@@ -201,12 +201,11 @@ function matchesIssue(row, issue) {
 function renderLiveries(selection = authorView.selected?.id) {
   if (!authorView.data) return;
   const query = byId("author-filter").value.trim().toLocaleLowerCase();
-  const errorsOnly = byId("author-errors-only").checked;
   const issue = byId("author-issue").value;
   const generation = byId("author-generation").value;
-  byId("author-issue-field").hidden = !errorsOnly;
+  byId("author-clear").disabled = !query && !issue && !generation;
   const rows = authorView.data.rows.filter(row =>
-    (!errorsOnly || matchesIssue(row, issue)) && (!generation || row.generation?.status === generation)
+    (!issue || matchesIssue(row, issue)) && (!generation || row.generation?.status === generation)
     && [row.name, row.car, row.carid, row.author, row.directory]
       .some(value => String(value ?? "").toLocaleLowerCase().includes(query)));
   const total = Math.max(1, Math.ceil(rows.length / pageSize));
@@ -226,7 +225,7 @@ function renderLiveries(selection = authorView.selected?.id) {
   authorView.badges = new Map();
   const inputs = authorInputs();
   for (const row of visible) {
-    const item = node("li", undefined, "tool-row");
+    const item = node("li", undefined, "tool-row livery-card");
     const caption = node("label", undefined, "tool-choice");
     const radio = node("input");
     radio.type = "radio";
@@ -240,17 +239,23 @@ function renderLiveries(selection = authorView.selected?.id) {
     authorView.badges.set(row, copy.querySelector(".livery-generation"));
     const issues = rowIssues(row);
     if (!row.id) copy.append(node("span", row.directory, "muted"));
-    caption.append(radio, rowThumbnail(row, inputs), copy);
+    caption.append(rowThumbnail(row, inputs), radio, copy);
     const view = toolButton("查看元数据", null, () => showLiveryMetadata(row, view));
     view.setAttribute("aria-haspopup", "dialog");
     view.disabled = !row.id;
-    item.append(caption, view);
+    item.append(caption);
     if (issues.length === 1) item.append(node("span", issues[0], "field-error"));
     else if (issues.length > 1) {
       const reasons = MaterialUI.errorDetails(issues[0], issues.slice(1).join("\n"));
-      reasons.open = errorsOnly && Boolean(issue);
+      reasons.open = Boolean(issue && issue !== "any");
       item.append(reasons);
     }
+    const actions = node("div", null, "ui-action-row");
+    actions.append(view);
+    if (row.body_sha256) actions.append(MaterialUI.previewButton({
+      file: authorView.data.save_root + "/" + row.directory + "/C_livery", body_sha256: row.body_sha256,
+    }, row.name || row.directory));
+    item.append(actions);
     list.append(item);
   }
 }
@@ -322,40 +327,11 @@ async function chooseSaveAuthor() {
   try {
     const {authors, failures} = await api("author/authors", authorInputs());
     if (!toolDialog.open || !body.isConnected) return;
-    let selected = null;
-    const preview = toolButton("预览", "核对将写入的作者显示名、身份字段和全量备份范围", () => {
-      if (selected) previewAuthor(row, "change", selected);
-    }, "primary");
-    preview.disabled = true;
-    const detail = authorView.detail;
-    body.replaceChildren(authorValues("当前作者", {name: detail.author, identity: detail.identity,
-      body_identity: detail.body_identity}), MaterialUI.authorEditor(authors, {name: detail.author}, author => {
-      selected = author;
-      preview.disabled = !author;
-    }));
-    if (failures.length) {
-      const skipped = node("details", undefined, "inset");
-      const list = node("ul", undefined, "tool-file-list");
-      for (const item of failures) list.append(node("li", `${item.path}\n${item.reason}`));
-      skipped.append(node("summary", `${failures.length} 个作者来源无法读取`), list);
-      body.append(skipped);
-    }
-    const actions = node("div", undefined, "ui-action-row ui-dialog-actions");
-    actions.append(preview);
-    body.append(actions);
-    body.querySelector("input[name='author-scope']:checked")?.focus();
+    MaterialUI.showAuthorChoices(body, authorView.detail, {authors, failures},
+      author => previewAuthor(row, "change", author));
   } catch (error) {
     status.replaceChildren(MaterialUI.errorNotice("存档作者列表读取失败", error));
   }
-}
-
-function authorValues(title, values) {
-  const column = node("section", undefined, "inset author-values no-margin");
-  column.append(node("h3", title), details([
-    ["作者显示名", authorLabel(values.name)], ["header 作者身份字段", values.identity],
-    ["C_livery 作者身份字段", values.body_identity],
-  ]));
-  return column;
 }
 
 async function previewAuthor(row, action, author) {
@@ -370,24 +346,8 @@ async function previewAuthor(row, action, author) {
   try {
     const plan = await api("author/preview", inputs);
     if (!toolDialog.open || !body.isConnected) return;
-    const compare = node("div", undefined, "tool-compare");
-    compare.append(authorValues("当前值", plan.before), authorValues(undo ? "撤销后的值" : "目标值", plan.after));
-    const target = node("div", undefined, "tool-preview-target");
-    target.append(liveryThumbnail(inputs, plan.name), details([
-      ["目标涂装", liveryLabel(plan.name)], ["车型", carLabel(row)], ["目标目录", plan.target],
-      [plan.save_is_copy ? "全量备份范围（ContainersRoot 副本）" : "全量备份范围（整个账号）", plan.backup_scope],
-      ["本次全量备份位置", plan.backup_manifest],
-    ]));
-    body.replaceChildren(target, compare);
-    if (plan.no_change) {
-      body.append(node("p", "作者信息已一致。", "ui-notice"));
-      return;
-    }
-    const actions = node("div", undefined, "ui-action-row ui-dialog-actions");
-    actions.append(toolButton(undo ? "确认撤销" : "确认修改",
-      undo ? "校验当前文件并还原上次修改前的作者字段" : "使用本次全量备份，校验当前文件并写入作者字段",
-      () => runAuthor({...inputs, id: plan.id, token: plan.token}), "primary"));
-    body.append(actions);
+    MaterialUI.showAuthorPreview(body, plan, undo, carLabel(row), liveryThumbnail(inputs, plan.name),
+      () => runAuthor({...inputs, id: plan.id, token: plan.token}));
   } catch (error) {
     status.replaceChildren(MaterialUI.errorNotice("作者修改预览失败", error));
   }
@@ -860,7 +820,7 @@ function clearAuthorSave() {
   authorView.session = null;
   authorView.data = null;
   authorView.badges?.clear();
-  byId("author-generation").value = "";
+  for (const id of ["author-generation", "author-issue", "author-filter"]) byId(id).value = "";
   authorView.page = 0;
   selectLivery(null);
   byId("author-list-panel").hidden = true;
@@ -906,8 +866,13 @@ function filterLiveries() {
   authorView.page = 0;
   renderLiveries();
 }
-byId("author-filters").append(MaterialUI.generationFilter("author-generation", filterLiveries));
-for (const filter of ["author-filter", "author-errors-only", "author-issue"]) {
+byId("author-clear").before(MaterialUI.generationFilter("author-generation", filterLiveries));
+byId("author-clear").onclick = () => {
+  for (const id of ["author-generation", "author-issue", "author-filter"]) byId(id).value = "";
+  filterLiveries();
+  byId("author-filter").focus();
+};
+for (const filter of ["author-filter", "author-issue"]) {
   byId(filter).addEventListener("input", filterLiveries);
 }
 byId("author-prev").addEventListener("click", () => { authorView.page -= 1; renderLiveries(); });

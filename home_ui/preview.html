@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>3D 涂装预览</title>
+  <link rel="stylesheet" href="material/beer-5.0.3.min.css">
+  <link rel="stylesheet" href="material/tokens.css">
+  <link rel="stylesheet" href="material/theme.css">
+  <link rel="stylesheet" href="material/components.css">
+  <link rel="stylesheet" href="material/layout.css">
+  <link rel="stylesheet" href="preview.css">
+  <script src="material/ui.js" defer></script>
+  <script src="livery-renderer.js" defer></script>
+  <script src="preview.js" defer></script>
+</head>
+<body class="preview-page">
+  <header class="ui-topbar" data-standalone>
+    <div class="ui-brand"><span class="ui-icon" aria-hidden="true">directions_car</span>FH6 涂装导入器</div>
+    <a class="button ui-action" href="./">返回首页</a>
+  </header>
+  <main>
+    <div class="preview-bar" data-standalone>
+      <div class="ui-action-row"><h1 class="ui-page-title">3D 涂装预览</h1><span class="ui-badge">原型</span></div>
+      <div class="ui-action-row">
+        <button id="choose-save" class="primary ui-action" aria-haspopup="dialog"><span class="ui-icon" aria-hidden="true">search</span>从存档选择</button>
+        <button id="choose-file" class="tonal ui-action" aria-haspopup="dialog">打开涂装文件</button>
+        <button id="choose-game" class="border ui-action" aria-haspopup="dialog">游戏目录</button>
+      </div>
+    </div>
+    <div id="message" role="alert" class="ui-notice" data-tone="error" hidden></div>
+    <section class="ui-panel studio" aria-label="车辆预览">
+      <div class="preview-bar" id="current" hidden>
+        <div class="preview-info">
+          <h2 id="title"></h2>
+          <div class="ui-action-row muted"><span id="car"></span><span id="ordinal"></span></div>
+        </div>
+        <div class="ui-action-row">
+          <div id="sequence" class="ui-action-row" hidden>
+            <button id="prev" class="border ui-action compact" aria-label="上一份涂装" data-tooltip="上一份涂装"><span class="ui-icon" aria-hidden="true">chevron_left</span></button>
+            <span id="index" class="muted"></span>
+            <button id="next" class="border ui-action compact" aria-label="下一份涂装" data-tooltip="下一份涂装"><span class="ui-icon" aria-hidden="true">chevron_right</span></button>
+          </div>
+          <button id="options" class="border ui-action compact" aria-haspopup="dialog"><span class="ui-icon" aria-hidden="true">tune</span>画质与部件</button>
+          <button data-standalone id="clear" class="ui-action compact">关闭预览</button>
+        </div>
+      </div>
+      <div id="viewport">
+        <div id="scene"></div>
+        <div id="empty" class="state">
+          <span class="ui-icon" aria-hidden="true">view_in_ar</span>
+          <h2>选择一份涂装</h2>
+          <p>从游戏存档或副本中查找，也可以直接打开 C_livery 文件。</p>
+          <p class="muted" id="detected" role="status">正在查找游戏目录…</p>
+        </div>
+        <div id="pending" class="state" hidden>
+          <progress class="circle" aria-label="加载预览"></progress>
+          <p id="loading" role="status"></p>
+          <button id="cancel" class="border ui-action compact">取消加载</button>
+        </div>
+      </div>
+      <div class="preview-bar" id="controls" hidden>
+        <div class="ui-action-row">
+          <button id="reset" class="tonal ui-action compact">重置视角</button>
+          <button id="smaller" class="border ui-action compact" data-tooltip="缩小" aria-label="缩小"><span class="ui-icon" aria-hidden="true">remove</span></button>
+          <button id="larger" class="border ui-action compact" data-tooltip="放大" aria-label="放大"><span class="ui-icon" aria-hidden="true">add</span></button>
+          <button id="fullscreen" class="ui-action compact">全屏</button>
+        </div>
+        <div class="ui-action-row muted" id="gesture">
+          <span>拖动旋转</span><span>右键拖动平移</span><span>滚轮缩放</span>
+          <button id="help" class="ui-action compact" aria-haspopup="dialog">键盘操作</button>
+        </div>
+      </div>
+    </section>
+    <div class="preview-bar muted">
+      <p>只读预览。材质和胎面细节为模拟效果。</p>
+      <div class="ui-action-row" id="stats" role="status"></div>
+    </div>
+    <div id="warnings" class="ui-notice" data-tone="warning" role="status" hidden></div>
+  </main>
+  <dialog id="save-dialog" class="ui-dialog" aria-labelledby="save-title">
+    <div class="preview-bar"><h2 id="save-title">从存档选择涂装</h2><button class="ui-action compact close">关闭</button></div>
+    <form id="directory-form">
+      <label for="save">存档目录</label>
+      <div class="path-row">
+        <div class="field border no-margin"><input id="save" required list="saves" placeholder="ContainersRoot" autocomplete="off"></div>
+        <button type="button" class="border ui-action" data-browse="save">浏览</button>
+      </div>
+      <datalist id="saves"></datalist>
+      <div class="preview-bar">
+        <label class="checkbox"><input id="copy" type="checkbox"><span>使用存档副本</span></label>
+        <button id="read" class="tonal ui-action">读取存档</button>
+      </div>
+    </form>
+    <div id="save-error" role="alert" class="ui-notice" data-tone="error" hidden></div>
+    <div id="filter" hidden>
+      <label for="search">搜索涂装</label>
+      <div class="field border no-margin"><input id="search" type="search" placeholder="涂装名称、作者或车辆 ID"></div>
+    </div>
+    <p id="count" class="muted" role="status"></p>
+    <ul id="items" aria-label="涂装列表"></ul>
+  </dialog>
+  <dialog id="path-dialog" class="ui-dialog" aria-labelledby="path-title">
+    <form id="path-form">
+      <h2 id="path-title"></h2>
+      <label id="path-label" for="path"></label>
+      <div class="path-row">
+        <div class="field border no-margin"><input id="path" required autocomplete="off" aria-describedby="path-hint"></div>
+        <button type="button" class="border ui-action" data-browse="path">浏览</button>
+      </div>
+      <p class="muted" id="path-hint"></p>
+      <div class="ui-notice" id="path-error" data-tone="error" role="alert" hidden></div>
+      <div class="ui-action-row ui-dialog-actions"><button class="border ui-action close" type="button">取消</button>
+        <button id="accept-path" class="primary ui-action"></button></div>
+    </form>
+  </dialog>
+  <dialog id="quality" class="ui-dialog" aria-labelledby="quality-title">
+    <h2 id="quality-title">画质与部件</h2>
+    <form id="quality-form">
+      <div class="option-grid">
+        <label>模型精度<select id="lod"><option value="0">高</option><option value="1">中</option><option value="2">低</option></select></label>
+        <label>纹理精度<select id="scale"><option value="1">标准（1 倍）</option><option value="2">高（2 倍）</option><option value="4">超高（4 倍）</option></select></label>
+      </div>
+      <p class="muted">提高纹理精度会占用更多显存。</p>
+      <div id="tires" class="ui-action-row muted" hidden></div>
+      <div class="option-grid" id="parts"></div>
+    </form>
+    <div class="ui-action-row ui-dialog-actions"><button type="button" class="border ui-action close">取消</button>
+      <button type="submit" form="quality-form" class="primary ui-action">应用</button></div>
+  </dialog>
+  <dialog id="keys" class="ui-dialog" aria-labelledby="keys-title">
+    <h2 id="keys-title">键盘操作</h2>
+    <p>按 Tab 将焦点移到车辆预览区域。</p>
+    <dl>
+      <dt>旋转</dt><dd>方向键</dd>
+      <dt>平移</dt><dd>按住 <kbd>Shift</kbd> 再按方向键</dd>
+      <dt>缩放</dt><dd><kbd>+</kbd> 或 <kbd>−</kbd></dd>
+      <dt>重置视角</dt><dd><kbd>Home</kbd></dd>
+      <dt data-standalone>切换涂装</dt><dd data-standalone><kbd>Page Up</kbd> 或 <kbd>Page Down</kbd></dd>
+    </dl>
+    <div class="ui-action-row ui-dialog-actions"><button class="tonal ui-action close" autofocus>关闭</button></div>
+  </dialog>
+</body>
+</html>

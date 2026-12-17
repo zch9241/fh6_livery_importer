@@ -15,8 +15,10 @@ from dedupe_liveries import write_report
 from import_liveries import SaveAccount
 from livery_metadata import read_bounded, replace_bytes
 from livery_paths import SaveLocation, app_data_root, check_path, locked_manifest
-from livery_positions import game_order_revision
+from livery_positions import game_order_revision, layout_snapshot
 from livery_settings import SettingsStore, select_save
+from save_author_tools import SaveAuthorTool, UNIT_PATTERN
+from livery_generation import unavailable
 from wheel_navigator_model import WHEEL_DELTA, Calibration, Catalogue, Livery, Measurement
 from wheel_trial import suggestions
 
@@ -166,8 +168,10 @@ def start_overlay(location: SaveLocation, backup: Path, revision: str, start: di
 
 
 class NavigatorPage:
-    def __init__(self, store: SettingsStore, default_location: SaveLocation | None = None):
+    def __init__(self, store: SettingsStore, default_location: SaveLocation | None = None,
+                 *, author_tools: bool = False):
         self.store = store
+        self.author_tools = author_tools
         self.default_location = default_location
         self.lock = RLock()
         self.pages: dict[str, tuple[SaveLocation, Catalogue]] = {}
@@ -194,7 +198,7 @@ class NavigatorPage:
         except (OSError, KeyError, TypeError, ValueError) as error:
             calibration = {**calibration_view(Calibration()), "error": str(error)}
         return {"page": page, "save": str(location.path), "copy": location.is_copy,
-                "columns": catalogue.columns, "revision": catalogue.revision,
+                "columns": catalogue.columns, "revision": catalogue.revision, "author_tools": self.author_tools,
                 "order_revision": game_order_revision(catalogue.root, catalogue.entries),
                 "warning": catalogue.warning, "entries": [entry_view(entry) for entry in catalogue.entries.values()],
                 "status": self.status(location, settings.backup_root), "calibration": calibration}
@@ -209,8 +213,51 @@ class NavigatorPage:
             check_path(path.parent, directory=True)
         return read_bounded(path, 8 * 1024 * 1024)
 
+    def inspect(self, data: dict) -> dict:
+        """Read only catalogue entries. Never open, recover or back up an author session here."""
+        with self.lock:
+            location, catalogue = self.pages[data["page"]]
+            keys = data["keys"]
+            detail = data.get("detail") is True
+            if (not isinstance(keys, list) or not 1 <= len(keys) <= (1 if detail else 16)
+                    or any(not isinstance(key, str) or key not in catalogue.entries for key in keys)):
+                raise ValueError("请选择当前列表中的涂装。")
+            if data.get("revision") != catalogue.revision:
+                raise ValueError("存档已变化，请刷新位置。")
+
+        # Tree analysis can take longer than a search. Leave the page lock free.
+        tool = SaveAuthorTool(location, self.store.load().settings.backup_root)
+        if tool.root != catalogue.root:
+            raise ValueError("存档已切换，请刷新位置。")
+        results = {}
+        for key in keys:
+            entry = catalogue.entries[key]
+            target = catalogue.root / key
+            try:
+                flat = not target.is_dir()
+                if not flat:
+                    check_path(target, directory=True)
+                _, fields = tool.read_fields(target, entry.car_id, detailed=True, flat=flat)
+                if detail:
+                    fields["directory"] = key
+                    if self.author_tools and not flat and UNIT_PATTERN.fullmatch(key) and not fields["errors"]:
+                        fields["id"] = tool.row_id(target, tool.root_id())
+                        fields["undoable"] = bool(tool.history(tool.account())["heads"].get(str(target)))
+                    results[key] = fields
+                else:
+                    results[key] = {"generation": fields["generation"], "body_sha256": fields.get("body_sha256"),
+                                    "layers": fields.get("body", {}).get("stored_layers"),
+                                    "diagnostics": fields["diagnostics"]}
+            except (OSError, ValueError) as error:
+                results[key] = {"generation": unavailable(str(error)), "errors": {"读取": str(error)}}
+        if layout_snapshot(location) != (catalogue.root, catalogue.revision):
+            raise ValueError("读取期间存档已变化，请刷新位置。")
+        return {"results": results}
+
     def request(self, data: dict) -> dict:
         action = data["action"]
+        if action == "inspect":
+            return self.inspect(data)
         if action in ("status", "confirm", "reset", "stop", "reset_calibration"):
             return overlay_command(action, session=data.get("session"))
         with self.lock:

@@ -6,7 +6,7 @@ import unittest
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from cache_cleanup import CacheCleanup
 from dedupe_liveries import write_report
@@ -21,6 +21,7 @@ from save_author_tools import SaveAuthorTool
 from test_dedupe_liveries import write_livery
 from test_review_liveries import make_header, make_livery, vinyl_group, vinyl_record
 from unpack_liveries import scan_batch
+from wheel_navigator_service import NavigatorPage
 
 
 FIRST = "Livery_0042_20261124120000"
@@ -79,6 +80,34 @@ class SaveToolsTests(unittest.TestCase):
 
     def cleanup(self):
         return CacheCleanup(self.settings, (self.save,))
+
+    def test_navigator_inspection_is_read_only_scoped_and_revision_bound(self):
+        store = Mock()
+        store.load.return_value.settings = self.settings
+        page = NavigatorPage(store, describe_save(self.save, copy=True), author_tools=True)
+        flat = "Livery_0042_20261124120500"
+        for part in ("header", "C_livery"):
+            (self.save / f"{flat}.{part}").write_bytes((self.save / FIRST / part).read_bytes())
+        with patch("import_liveries.game_running", return_value=True), patch.object(
+                SaveAuthorTool, "recover", side_effect=AssertionError("read must not recover")):
+            view = page.request({"action": "load"})
+            self.assertFalse(view["status"]["writable"])
+            data = {"action": "inspect", "page": view["page"], "revision": view["revision"]}
+            rows = page.request({**data, "keys": [FIRST, flat, SECOND]})["results"]
+            self.assertTrue(rows[FIRST]["body_sha256"])
+            self.assertEqual(rows[FIRST]["body_sha256"], rows[flat]["body_sha256"])
+            self.assertNotEqual(rows[FIRST]["body_sha256"], rows[SECOND]["body_sha256"])
+            self.assertIn("status", rows[FIRST]["generation"])
+            detail = page.request({**data, "keys": [FIRST], "detail": True})["results"][FIRST]
+            self.assertEqual(self.author().target(detail["id"])[0], self.save / FIRST)
+            self.assertNotIn("id", page.request({**data, "keys": [flat], "detail": True})["results"][flat])
+            self.assertFalse(self.backup.exists())
+            for keys in ([], ["../outside"], [FIRST] * 17):
+                with self.assertRaises(ValueError):
+                    page.request({**data, "keys": keys})
+            (self.save / FIRST / "C_livery").write_bytes(b"updated")
+            with self.assertRaisesRegex(ValueError, "存档已变化"):
+                page.request({**data, "keys": [FIRST]})
 
     @staticmethod
     def key(tool, name=FIRST):

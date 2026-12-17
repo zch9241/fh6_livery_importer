@@ -287,6 +287,19 @@ class FrameCaptureTests(unittest.TestCase):
             "p50_ms": 57.5, "p95_ms": 62, "max_ms": 62,
         })
 
+    def test_portable_prefers_embedded_digest_and_rejects_replaced_collector(self):
+        bundle = self.fast.parent.parent / "portable"
+        bundled = bundle / "tools" / self.fast.name
+        bundled.parent.mkdir(parents=True)
+        bundled.write_bytes(b"bundled")
+        frozen = SimpleNamespace(frozen=True, _fh6_presentmon_sha256=hashlib.sha256(b"bundled").hexdigest())
+        with patch("wheel_frames.PROJECT_ROOT", bundle), patch("wheel_frames.sys", frozen):
+            self.assertFalse(self.run_capture().error)
+            self.assertEqual(self.launch.call_args.args[0][0], str(bundled))
+            bundled.write_bytes(b"changed")
+            self.assertFalse(self.run_capture().error)
+            self.assertEqual(self.launch.call_args.args[0][0], str(self.fast))
+
     def test_bad_trial_file_falls_back_only_to_verified_official(self):
         self.fast.write_bytes(b"modified")
         capture = self.run_capture()

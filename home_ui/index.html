@@ -79,6 +79,7 @@
           <h2>涂装处理</h2>
           <div class="tool-links">
             <a class="button ui-action" href="navigator.html"><span class="ui-icon" aria-hidden="true">my_location</span>涂装定位器</a>
+            <a class="button ui-action" href="preview.html"><span class="ui-icon" aria-hidden="true">view_in_ar</span>3D 涂装预览<span class="ui-badge">原型</span></a>
             <button type="button" class="ui-action" data-page="unpack"><span class="ui-icon" aria-hidden="true">unarchive</span>仅解包</button>
             <button type="button" class="ui-action" data-page="dedupe"><span class="ui-icon" aria-hidden="true">content_copy</span>解包并查重</button>
           </div>
@@ -117,25 +118,26 @@
                 <input id="author-filter" type="search" placeholder="涂装名称、车型、作者或目录">
               </div>
             </div>
-            <div id="author-filters">
-              <label class="check">
-                <input id="author-errors-only" type="checkbox" aria-controls="author-issue-field">
-                仅显示作者字段异常
-              </label>
-              <div class="field border no-margin" id="author-issue-field" hidden>
-                <select id="author-issue" aria-label="作者异常原因">
-                  <option value="">全部异常</option>
+            <div id="author-filters" role="group" aria-label="筛选涂装">
+              <label class="generation-filter" id="author-issue-field">
+                <span>作者字段</span>
+                <span class="field border no-margin">
+                <select id="author-issue">
+                  <option value="">全部涂装</option>
+                  <option value="any">全部异常</option>
                   <option value="name">显示名为空</option>
                   <option value="missing">身份字段为全零</option>
                   <option value="unexpected">身份前缀异常</option>
                   <option value="different">两处身份不一致</option>
                   <option value="unreadable">读取异常</option>
                 </select>
-              </div>
+                </span>
+              </label>
+              <button id="author-clear" type="button" class="ui-action compact">清空条件</button>
             </div>
             <div id="author-detection" class="muted" role="status"></div>
             <p id="author-count" class="muted" role="status"></p>
-            <ul id="author-rows" class="tool-list"></ul>
+            <ul id="author-rows" class="tool-list livery-grid"></ul>
             <div id="author-pages" class="ui-action-row" hidden>
               <button id="author-prev" type="button" class="border ui-action compact">上一页</button>
               <button id="author-next" type="button" class="border ui-action compact">下一页</button>

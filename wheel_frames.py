@@ -6,6 +6,7 @@ import ctypes as ct
 import hashlib
 import os
 import subprocess
+import sys
 from collections import defaultdict
 from math import ceil
 from statistics import median
@@ -15,7 +16,7 @@ from uuid import uuid4
 
 from livery_metadata import read_bounded
 from livery_navigation import game_pid
-from livery_paths import app_data_root
+from livery_paths import PROJECT_ROOT, app_data_root
 
 EXE = "PresentMon-2.6.1-x64.exe"
 SHA256 = "809c339627136cb618b1c702a330045614d90bed42a9a4c74f0d817d8142845a"
@@ -25,6 +26,18 @@ TRIAL_SHA256 = "f88594ed84db4d451f3a78e0a3c11a0fa0b4e8e6d0f9a26d1104d226eeb76fd3
 # returns there. The trial build wakes on the consumer's ready event.
 COLLECTORS = ((TRIAL_EXE, TRIAL_SHA256, 4), (EXE, SHA256, 10))
 CAPTURE_SECONDS = 120
+
+
+def collector_candidates():
+    if getattr(sys, "frozen", False) and (digest := getattr(sys, "_fh6_presentmon_sha256", None)):
+        yield PROJECT_ROOT / "tools" / TRIAL_EXE, digest, 4
+    for exe, digest, interval in COLLECTORS:
+        yield app_data_root() / "tools" / exe, digest, interval
+
+
+def verify_collector(path, digest):
+    if hashlib.sha256(read_bounded(path, 2**21)).hexdigest() != digest:
+        raise ValueError("PresentMon 文件校验失败")
 
 
 def qpc_clock():
@@ -73,15 +86,12 @@ class FrameCapture:
         try:
             if os.name != "nt" or ct.sizeof(ct.c_void_p) != 8:
                 raise ValueError("帧采集需要 64 位 Windows")
-            tools = app_data_root() / "tools"
             failure = ValueError("未找到 PresentMon 2.6.1")
-            for exe, digest, interval in COLLECTORS:
-                path = tools / exe
+            for path, digest, interval in collector_candidates():
                 if not path.is_file():
                     continue
                 try:
-                    if hashlib.sha256(read_bounded(path, 2**21)).hexdigest() != digest:
-                        raise ValueError("PresentMon 文件校验失败")
+                    verify_collector(path, digest)
                 except (OSError, ValueError) as exc:
                     failure = exc
                     continue
@@ -90,7 +100,7 @@ class FrameCapture:
                     raise ValueError("未检测到 FH6")
                 if self.cancel.is_set():
                     return
-                self.collector, self.flush_ms = exe, interval
+                self.collector, self.flush_ms = path.name, interval
                 try:
                     self._capture(path, pid)
                 except (OSError, subprocess.SubprocessError) as exc:

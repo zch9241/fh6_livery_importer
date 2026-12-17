@@ -16,6 +16,8 @@ let lastSearch = null;
 let resultKeys = [];
 let selectionTimer;
 let checkPending = false;
+let inspected, authorSession;
+let editing = false;
 
 function node(tag, content, classes) {
   const element = document.createElement(tag);
@@ -50,6 +52,8 @@ function notice(message = "", tone, ...details) {
 }
 
 function applyStatus(status) {
+  if (view) view.status = status;
+  updateAuthorActions();
   byId("status").dataset.tone = status.writable ? "success" : "warning";
   byId("status-icon").textContent = status.writable ? "check_circle" : "lock";
   byId("status-title").textContent = status.writable ? "存档可写" : "存档只读";
@@ -66,6 +70,7 @@ function resultsLocked() {
 }
 
 function updateControls() {
+  updateAuthorActions();
   byId("first").setAttribute("aria-pressed", String(origin === "first"));
   byId("selected").setAttribute("aria-pressed", String(Boolean(origin && origin !== "first")));
   const unavailable = busy || stale || !view?.columns;
@@ -236,6 +241,7 @@ function drawNeighbours() {
   byId("selection").textContent = current ? (selected ? "已选  " : "目标  ") + current.name : "请从搜索结果中选择涂装";
   byId("place").hidden = !current;
   byId("place").textContent = current ? position(current) : "";
+  if (inspected?.entry !== current) inspectSelection(current);
   gallery.replaceChildren();
   if (!byId("neighbour-panel").open) return;
   const entry = current || view?.entries[0];
@@ -296,29 +302,288 @@ function selectResult(key) {
   updateControls();
 }
 
+function cardSummary(entry, detailed) {
+  const summary = MaterialUI.liverySummary(entry, {
+    name: entry.name, model: entry.car_name || `车辆 ID ${entry.car_id}`, author: entry.author || "作者未填写",
+  });
+  if (detailed && entry.car_name) summary.append(node("span", `车辆 ID ${entry.car_id}`, "hint"));
+  summary.append(node("strong", position(entry), "result-position"));
+  return summary;
+}
+
 function displayResults(list, detailed) {
   const fragment = document.createDocumentFragment();
   const locked = resultsLocked();
   for (const key of resultKeys) {
     const entry = entries.get(key);
-    const row = node("div", undefined, "result");
+    const row = node("div", undefined, "result livery-card");
     const button = node("button", undefined, "select-entry");
     button.dataset.key = key;
     button.disabled = locked;
     button.setAttribute("aria-pressed", String(key === selected));
-    button.append(node("strong", entry.name), node("small", entry.author || "作者未填写"));
-    button.append(node("small", entry.car_name || `车辆 ID ${entry.car_id}`), node("small", position(entry)));
-    if (detailed) {
-      if (entry.car_name) button.append(node("small", `车辆 ID ${entry.car_id}`));
-      button.append(node("small", entry.game_date?.replaceAll("-", "/") || "日期未知"));
-    }
+    button.append(cardSummary(entry, detailed));
     button.addEventListener("click", () => selectResult(key));
-    row.append(imageFor(entry, "thumb"), button);
+    row.append(imageFor(entry, "thumb"), button, MaterialUI.previewButton({
+      save: view.save, copy: view.copy, revision: view.revision, key: entry.key,
+    }, entry.name || entry.key));
     fragment.append(row);
   }
-  if (!resultKeys.length) fragment.append(node("p", "无匹配涂装", "ui-empty"));
+  if (!resultKeys.length) fragment.append(node("p", view.entries.length ? "无匹配涂装" : "存档没有涂装", "ui-empty"));
   list.replaceChildren(fragment);
 }
+
+function redrawCard(entry) {
+  for (const id of ["results", "result-details"]) {
+    const button = byId(id).querySelector(`[data-key="${CSS.escape(entry.key)}"]`);
+    if (button) button.replaceChildren(cardSummary(entry, id === "result-details"));
+  }
+}
+
+function duplicateText(entry) {
+  if (entry.pending || !view.analysisDone) return "尚未完成比对";
+  if (entry.other_identical_bodies == null) return "无法核对";
+  if (entry.other_identical_bodies) return `另有 ${entry.other_identical_bodies} 份相同正文`;
+  return view.incomplete ? "可读取的涂装中未发现重复" : "未发现相同正文";
+}
+
+async function analyzeCards(snapshot) {
+  const status = byId("analysis-status");
+  const pending = snapshot.entries.filter(entry => entry.pending);
+  try {
+    for (let i = 0; i < pending.length; i += 16) {
+      if (snapshot !== view || stale) return;
+      if (editing) {
+        snapshot.paused = true;
+        status.textContent = "修改作者期间暂停分析。";
+        return;
+      }
+      const batch = pending.slice(i, i + 16);
+      status.textContent = `正在分析纹饰和重复涂装… 已处理 ${snapshot.entries.length - pending.length + i} 份，共 ${snapshot.entries.length} 份`;
+      snapshot.reading = request("inspect", {keys: batch.map(entry => entry.key)});
+      const {results} = await snapshot.reading;
+      if (snapshot !== view || stale) return;
+      for (const entry of batch) {
+        Object.assign(entry, results[entry.key], {pending: false});
+        redrawCard(entry);
+      }
+    }
+    const counts = new Map();
+    for (const {body_sha256: hash} of snapshot.entries) {
+      if (hash) counts.set(hash, (counts.get(hash) || 0) + 1);
+      else snapshot.incomplete = true;
+    }
+    for (const entry of snapshot.entries) {
+      if (!entry.body_sha256) continue;
+      entry.other_identical_bodies = counts.get(entry.body_sha256) - 1;
+      if (entry.other_identical_bodies) redrawCard(entry);
+    }
+    snapshot.analysisDone = true;
+    if (inspected?.duplicate) inspected.duplicate.textContent = duplicateText(inspected.entry);
+    status.textContent = snapshot.entries.length ? "生成检测为实验性功能。重复标记仅比较本存档中可读取的涂装正文。" : "";
+  } catch (error) {
+    if (snapshot !== view || stale) return;
+    const retry = node("button", "重试分析", "border ui-action compact");
+    retry.onclick = () => analyzeCards(snapshot);
+    status.replaceChildren(MaterialUI.errorNotice("涂装分析中断", error), retry);
+  }
+}
+
+function facts(rows) {
+  const list = node("dl", undefined, "selection-facts");
+  for (const [label, value] of rows) {
+    if (value != null) list.append(node("dt", label), node("dd", value));
+  }
+  return list;
+}
+
+async function inspectSelection(entry) {
+  const panel = byId("selection-data");
+  const current = inspected = entry ? {entry} : null;
+  byId("inspector").hidden = !entry;
+  byId("edit-actions").hidden = true;
+  panel.replaceChildren();
+  if (!entry) return;
+  panel.append(node("p", "正在读取元数据…", "hint"));
+  try {
+    const {results} = await request("inspect", {keys: [entry.key], detail: true});
+    if (current !== inspected) return;
+    const detail = current.detail = results[entry.key];
+    const overview = facts([["车型", entry.car_name || `车辆 ID ${entry.car_id}`],
+      ["作者", detail.author === "" ? "作者未填写" : detail.author ?? "无法读取"],
+      ["生成检测（实验性）", MaterialUI.generationLabels[detail.generation?.status] ?? "尚未分析"],
+      ["相同正文", duplicateText(entry)]]);
+    current.duplicate = overview.lastElementChild;
+    const extra = node("details", undefined, "sources");
+    extra.append(node("summary", "涂装元数据与检测依据"), facts([
+      ["目录", entry.key], ["车辆 ID", entry.car_id], ["header 身份字段", detail.identity ?? "无法读取"],
+      ["C_livery 身份字段", detail.body_identity ?? "无法读取"], ...MaterialUI.metadataRows(detail),
+    ]), MaterialUI.metadataExtras(detail));
+    panel.replaceChildren(overview, extra);
+    const issues = [...Object.values(detail.errors), ...MaterialUI.metadataIssues(detail)];
+    if (issues.length) panel.append(MaterialUI.errorDetails("需要核对", issues.join("\n")));
+    byId("edit-actions").hidden = !view.author_tools;
+    updateAuthorActions();
+  } catch (error) {
+    if (current !== inspected) return;
+    const retry = node("button", "重试", "border ui-action compact");
+    retry.onclick = () => inspectSelection(entry);
+    panel.replaceChildren(MaterialUI.errorNotice("元数据读取失败", error), retry);
+  }
+}
+
+const editDialog = byId("edit-dialog");
+const editStatus = byId("edit-status");
+const jobStorage = "fh6-active-job";
+
+function updateAuthorActions() {
+  const detail = inspected?.detail;
+  const reason = !detail?.id ? "仅支持修改可核对的普通涂装目录。"
+    : !view.status.writable ? "请关闭游戏并等待同步结束后再修改作者。"
+    : session ? "请先结束定位、测量或实验。" : "";
+  const blocked = Boolean(reason || resultsLocked() || !selected || editing);
+  byId("edit-author").disabled = blocked;
+  byId("undo-author").hidden = !detail?.undoable;
+  byId("undo-author").disabled = blocked;
+  byId("edit-hint").textContent = reason;
+}
+
+function editStep(title, message) {
+  const body = node("div", message);
+  byId("edit-body").replaceChildren(body);
+  byId("edit-title").textContent = title;
+  byId("edit-title").focus();
+  return body;
+}
+
+async function authorAPI(route, data) {
+  const response = await MaterialUI.request("api/" + route, {
+    cache: "no-store", signal: AbortSignal.timeout(30000),
+    ...(data && {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(data)}),
+  });
+  return MaterialUI.readJSON(response);
+}
+
+async function authorJob(inputs, status) {
+  const {id, action, save, save_copy, session} = inputs;
+  // The home page can resume polling this job after a reload or a lost response.
+  if (sessionStorage.getItem(jobStorage)) throw new Error("请返回首页核对上次任务进度。");
+  sessionStorage.setItem(jobStorage, JSON.stringify({id, action, save, save_copy, session, mode: "author"}));
+  let job;
+  try {
+    job = await authorAPI("author/start", inputs);
+  } catch (error) {
+    if (error.kind === "server" && [400, 403, 409].includes(error.status)) {
+      sessionStorage.removeItem(jobStorage);
+      throw error;
+    }
+    job = await authorAPI("job/" + id);
+  }
+  while (job.id === id && job.mode === "author" && job.status === "running") {
+    status.textContent = job.phase === "backup" ? "正在创建全量备份…" :
+      job.phase === "write" ? "正在写入并回读涂装…" : "正在校验存档…";
+    if (job.progress?.count != null) status.append(node("span", ` 已处理 ${job.progress.count} 个文件`));
+    await new Promise(resolve => setTimeout(resolve, 350));
+    job = await authorAPI("job/" + id);
+  }
+  if (job.id !== id || job.mode !== "author" || !(job.status === "error" || job.status === "done" && job.result)) {
+    throw new Error("无法核对作者任务状态。");
+  }
+  sessionStorage.removeItem(jobStorage);
+  if (job.status === "error") throw new Error(job.error);
+  return job.result;
+}
+
+async function editAuthor(undo) {
+  if (byId(undo ? "undo-author" : "edit-author").disabled) return;
+  const {detail, entry} = inspected;
+  const save = {save: view.save, save_copy: view.copy};
+  const active = body => editDialog.open && body.isConnected;
+  const cancel = editDialog.querySelector("button");
+  function lock(value) {
+    cancel.disabled = value;
+    editDialog.setAttribute("aria-busy", String(value));
+  }
+  function failure(body, title, error) {
+    if (!active(body)) return;
+    authorSession = null;
+    body.replaceChildren(MaterialUI.errorNotice(title, error, "请返回首页核对任务进度，再刷新位置。"));
+  }
+  async function commit(inputs) {
+    lock(true);
+    const body = editStep(undo ? "撤销作者修改" : "修改作者", "正在提交作者任务…");
+    try {
+      await view.reading?.catch(() => {});
+      await authorJob(inputs, body);
+      editStatus.textContent = undo ? "已撤销上次作者修改。" : "作者已修改。";
+      editDialog.close();
+      await load("refresh", {}, true);
+      editStatus.focus();
+    } catch (error) {
+      failure(body, "无法确认作者修改结果", error);
+    } finally {
+      lock(false);
+    }
+  }
+  async function preview(author) {
+    const body = editStep(undo ? "撤销作者修改预览" : "作者修改预览", "正在校验涂装和作者字段…");
+    const inputs = {...save, target: detail.id, action: undo ? "undo" : "change", author, session: authorSession?.id};
+    try {
+      const plan = await authorAPI("author/preview", inputs);
+      if (!active(body)) return;
+      MaterialUI.showAuthorPreview(body, plan, undo, entry.car_name || `车辆 ID ${entry.car_id}`,
+        imageFor(entry, "thumb"), () => commit({...inputs, id: plan.id, token: plan.token}));
+    } catch (error) {
+      failure(body, "作者修改预览失败", error);
+    }
+  }
+  async function choose() {
+    const body = editStep("修改作者", "正在读取存档作者…");
+    try {
+      if (!authorSession) {
+        lock(true);
+        authorSession = await authorJob({...save, action: "open", id: "author-" + crypto.randomUUID().replaceAll("-", "")}, body);
+        if (authorSession.recovery) {
+          editStatus.textContent = "已处理上次中断的作者操作，请重新核对涂装。";
+          lock(false);
+          editDialog.close();
+          await load("refresh", {}, true);
+          return;
+        }
+        lock(false);
+      }
+      const result = await authorAPI("author/authors", save);
+      if (active(body)) MaterialUI.showAuthorChoices(body, detail, result, preview);
+    } catch (error) {
+      failure(body, "无法准备作者修改", error);
+    } finally {
+      if (active(body)) lock(false);
+    }
+  }
+  editing = true;
+  editStatus.replaceChildren();
+  editDialog.showModal();
+  if (undo) return preview();
+  if (authorSession) return choose();
+  const body = editStep("修改作者", "首次修改前会创建并校验全量备份。请保持游戏关闭并等待同步结束。");
+  const actions = node("div", undefined, "ui-action-row ui-dialog-actions");
+  const start = node("button", "备份并继续", "primary ui-action");
+  start.onclick = choose;
+  actions.append(start);
+  body.append(facts([["目标涂装", entry.name], [view.copy ? "存档副本" : "游戏存档", view.save]]), actions);
+}
+
+byId("edit-author").onclick = () => editAuthor(false);
+byId("undo-author").onclick = () => editAuthor(true);
+editDialog.oncancel = event => { if (editDialog.getAttribute("aria-busy") === "true") event.preventDefault(); };
+editDialog.onclose = () => {
+  editing = false;
+  if (view.paused && !loadingSave) {
+    view.paused = false;
+    analyzeCards(view);
+  }
+  byId("edit-body").replaceChildren();
+  updateAuthorActions();
+};
 
 function drawDetails() {
   const summary = byId("result-summary");
@@ -424,6 +689,11 @@ async function load(action, options, automatic = false) {
     }
     view = next;
     stale = false;
+    if (differentSave) {
+      authorSession = null;
+      byId("edit-status").replaceChildren();
+    }
+    for (const entry of view.entries) entry.pending = true;
     entries = new Map(view.entries.map(entry => [entry.key, entry]));
     positions = new Map(view.entries.map(entry => [entry.column * 2 + entry.row, entry]));
     if (differentSave || !entries.has(selected)) selected = undefined;
@@ -436,6 +706,7 @@ async function load(action, options, automatic = false) {
     applyStatus(view.status);
     drawCalibration();
     drawNeighbours();
+    analyzeCards(view);
     loaded = true;
     const warnings = view.warning ? [node("p", view.warning)] : [];
     if (positionsChanged) {
@@ -464,7 +735,7 @@ async function load(action, options, automatic = false) {
 }
 
 async function check() {
-  if (!view || busy || checkPending || document.hidden) return;
+  if (!view || busy || editing || checkPending || document.hidden) return;
   checkPending = true;
   const checked = view;
   const checkedSession = session;
@@ -473,7 +744,7 @@ async function check() {
       request("check"),
       checkedSession ? request("status").catch(() => null) : null,
     ]);
-    if (checked !== view || busy) return;
+    if (checked !== view || busy || editing) return;
     applyStatus(result.status);
     if (navigation && checkedSession === session) {
       if (!navigation.active) {
@@ -491,7 +762,7 @@ async function check() {
     }
     if (result.changed || stale) await load("refresh", {}, true);
   } catch (error) {
-    if (checked === view && !busy) {
+    if (checked === view && !busy && !editing) {
       stale = true;
       searchVersion += 1;
       searchPending = false;
@@ -787,6 +1058,7 @@ for (const tab of tabs) {
 byId("conditions").onclick = () => byId("status-dialog").showModal();
 for (const dialog of document.querySelectorAll("dialog")) {
   dialog.addEventListener("click", event => {
+    if (dialog.getAttribute("aria-busy") === "true") return;
     const rect = dialog.getBoundingClientRect();
     if (event.target === dialog && (event.clientX < rect.left || event.clientX > rect.right ||
         event.clientY < rect.top || event.clientY > rect.bottom)) dialog.close();

@@ -17,6 +17,7 @@ from pathlib import Path
 from threading import Lock
 from urllib.parse import parse_qs, urlsplit
 
+import livery_preview
 from cache_cleanup import CacheCleanup
 from dedupe_liveries import (
     check_path, dedupe_location, deduplicate_batch, load_candidates, locked_manifest, validate_dedupe, write_report,
@@ -42,6 +43,7 @@ ASSETS = {
     "home.js": ("home.js", "text/javascript; charset=utf-8"),
     "appearance.js": ("appearance.js", "text/javascript; charset=utf-8"),
     "tools.js": ("tools.js", "text/javascript; charset=utf-8"),
+    **livery_preview.ASSETS,
 }
 
 
@@ -165,7 +167,7 @@ def settings_view(snapshot: SettingsSnapshot) -> dict:
 
 def pick_local(data: dict) -> dict:
     kind, initial = data.get("kind"), data.get("initial", "")
-    if kind not in ("directory", "manifest", "cars_json") or not isinstance(initial, str):
+    if kind not in ("directory", "manifest", "cars_json", "livery") or not isinstance(initial, str):
         raise ValueError("无效的路径选择请求。")
     picker = ["--picker"] if getattr(sys, "frozen", False) else ["-m", "livery_picker"]
     selection = subprocess.run(
@@ -187,6 +189,7 @@ class Launcher:
         self.worker = worker
         self.lock = Lock()
         self.picker = Lock()
+        self.preview_tool = livery_preview.PreviewTool()
         self.jobs: dict[str, dict] = {}
         self.sessions: dict[str, ReviewBatch] = {}
         self.session_keys: dict[Path, str] = {}
@@ -524,6 +527,8 @@ class Launcher:
                 return
             if route == "api/home":
                 result = self.home()
+            elif route == "api/preview-3d":
+                result = livery_preview.sources(self.store.load().settings)
             elif route == "api/cache":
                 result = self.cache_tool().list()
             elif route.startswith("api/job/"):
@@ -556,6 +561,9 @@ class Launcher:
                 result = self.batch_result(path_input(data, "manifest"))
             elif route == "api/preview":
                 result = self.preview(data)
+            elif route.startswith("api/preview-3d/"):
+                self.preview_tool.respond(handler, route, data)
+                return
             elif route == "api/start":
                 result = self.start(data)
             elif route == "api/author/list":

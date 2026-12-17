@@ -11,13 +11,22 @@ def smoke_test():
     import livery_app
     import livery_picker
     import review_liveries
+    import wheel_frames
     import wheel_navigator_overlay
     from livery_paths import PROJECT_ROOT
+    from livery_preview.wheels import stock_wheels
 
     tkinter.Tcl().eval("info patchlevel")
     if PROJECT_ROOT != Path(sys.executable).resolve().parent:
         raise RuntimeError("Unexpected data directory")
-    for asset in (livery_app.HOME_UI / "index.html", review_liveries.UI_DIRECTORY / "index.html",
+    collector, digest, _ = next(wheel_frames.collector_candidates())
+    if collector != PROJECT_ROOT / "tools" / wheel_frames.TRIAL_EXE:
+        raise RuntimeError("Missing bundled frame collector")
+    wheel_frames.verify_collector(collector, digest)
+    if not stock_wheels("TOY_Scallop_26"):
+        raise RuntimeError("Missing or invalid stock wheel catalogue")
+    home_assets = (livery_app.HOME_UI / filename for filename, _ in livery_app.ASSETS.values())
+    for asset in (*home_assets, review_liveries.UI_DIRECTORY / "index.html",
                   review_liveries.MATERIAL_DIRECTORY / "ui.js"):
         if not asset.read_bytes():
             raise RuntimeError(f"Empty asset: {asset}")

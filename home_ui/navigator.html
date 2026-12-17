@@ -67,14 +67,28 @@
         </div>
       </div>
       <div id="search-status" class="ui-notice search-status" role="status" hidden></div>
-      <div class="results" id="results" aria-label="搜索结果"></div>
+      <div id="analysis-status" role="status" class="hint"></div>
+      <div class="results livery-grid" id="results" aria-label="搜索结果"></div>
     </section>
     <div class="right">
-      <section class="ui-panel nav-pad" aria-label="定位操作">
+      <section class="ui-panel nav-pad" aria-label="所选涂装">
         <div class="gallery-head">
           <strong id="selection">请从搜索结果中选择涂装</strong>
           <span class="ui-badge" id="place" data-tone="active" hidden></span>
         </div>
+        <div id="inspector" hidden>
+          <div id="selection-data"></div>
+          <div id="edit-actions" hidden>
+            <div class="ui-action-row">
+              <button id="edit-author" class="tonal ui-action compact" aria-haspopup="dialog" disabled>修改作者</button>
+              <button id="undo-author" class="border ui-action compact" aria-haspopup="dialog" hidden>撤销上次作者修改</button>
+            </div>
+            <p class="hint" id="edit-hint"></p>
+          </div>
+        </div>
+        <div id="edit-status" role="status" tabindex="-1"></div>
+      </section>
+      <section class="ui-panel nav-pad" aria-label="定位操作">
         <div class="navigator-tabs ui-action-row" role="group" aria-label="定位器功能">
           <button class="border ui-action compact" data-tab="navigation" aria-controls="navigation" aria-pressed="true">导航</button>
           <button class="border ui-action compact" data-tab="calibration" aria-controls="calibration" aria-pressed="false">校准</button>
@@ -192,7 +206,7 @@
     <p class="hint" id="results-instructions">点击缩略图查看大图，点击涂装名称选中并返回定位器。</p>
     <div id="dialog-search-status" class="ui-notice search-status" role="status" hidden></div>
   </div>
-  <div id="result-details" tabindex="0" aria-label="筛选结果详情"></div>
+  <div id="result-details" class="livery-grid" tabindex="0" aria-label="筛选结果详情"></div>
 </dialog>
 <dialog id="image-dialog" class="ui-dialog" aria-labelledby="image-title">
   <div class="image-header">
@@ -208,6 +222,13 @@
     <button class="ui-action" autofocus>取消</button>
     <button id="confirm-reset-calibration" class="border text-danger ui-action" type="button">重置校准</button>
   </form>
+</dialog>
+<dialog id="edit-dialog" class="ui-dialog" aria-labelledby="edit-title">
+  <div class="image-header">
+    <h2 id="edit-title" tabindex="-1">修改作者</h2>
+    <form method="dialog"><button class="border ui-action compact" autofocus>取消</button></form>
+  </div>
+  <div id="edit-body"></div>
 </dialog>
 <div id="hover-image" popover="manual" aria-hidden="true"></div>
 </body>
