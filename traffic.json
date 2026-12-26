@@ -298,5 +298,15 @@
       "count": 6,
       "uniques": 3
     }
+  },
+  "2026-12-25": {
+    "clones": {
+      "count": 3,
+      "uniques": 2
+    },
+    "views": {
+      "count": 23,
+      "uniques": 5
+    }
   }
 }
