@@ -348,5 +348,25 @@
       "count": 0,
       "uniques": 0
     }
+  },
+  "2026-12-30": {
+    "clones": {
+      "count": 2,
+      "uniques": 1
+    },
+    "views": {
+      "count": 18,
+      "uniques": 7
+    }
+  },
+  "2026-12-31": {
+    "clones": {
+      "count": 4,
+      "uniques": 2
+    },
+    "views": {
+      "count": 2,
+      "uniques": 1
+    }
   }
 }
